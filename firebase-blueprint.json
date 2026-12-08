@@ -1,0 +1,801 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated teacher profile document acting as the master parent gate for all workspace subcollections.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "authProvider": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "emailVerified": {
+          "type": "boolean"
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["homeroom", "admin"]
+        },
+        "teacherType": {
+          "type": "string",
+          "enum": ["homeroom", "specialist"]
+        },
+        "grade": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "classNm": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "specialistSubject": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "specialistGrades": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "schoolId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "schoolName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "assignmentKey": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "assignmentLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "TeacherConfig": {
+      "title": "TeacherConfig",
+      "description": "Persisted widget settings, school NEIS metadata, role profile, and dashboard visibility map.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["homeroom", "admin"]
+        },
+        "teacherType": {
+          "type": "string",
+          "enum": ["homeroom", "specialist"]
+        },
+        "schoolYear": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "gyeongnamRegion": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "grade": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "classNm": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "specialistSubject": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "specialistGrades": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "dockSide": {
+          "type": "string",
+          "enum": ["left", "right"]
+        },
+        "alwaysOnTop": {
+          "type": "boolean"
+        },
+        "opacity": {
+          "type": "number"
+        },
+        "vibrancyBlur": {
+          "type": "boolean"
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["system", "light", "dark"]
+        },
+        "shortcut": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "privacyBlurDefault": {
+          "type": "boolean"
+        },
+        "regionId": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "neisSynced": {
+          "type": "boolean"
+        },
+        "neisSyncedAt": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "neisOfficeCode": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "neisSchoolCode": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "neisSchoolName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "neisAddress": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "neisPhone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "visibleWidgets": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "role",
+        "teacherType",
+        "schoolYear",
+        "semester",
+        "gyeongnamRegion",
+        "grade",
+        "classNm",
+        "specialistSubject",
+        "specialistGrades",
+        "dockSide",
+        "alwaysOnTop",
+        "opacity",
+        "vibrancyBlur",
+        "themeMode",
+        "shortcut",
+        "privacyBlurDefault",
+        "regionId",
+        "neisSynced",
+        "neisOfficeCode",
+        "neisSchoolCode",
+        "neisSchoolName",
+        "visibleWidgets",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TimetableSlot": {
+      "title": "TimetableSlot",
+      "description": "Single weekday-period slot in the teacher's compact Mon-Fri weekly timetable.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["homeroom", "specialist"]
+        },
+        "dayIdx": {
+          "type": "integer"
+        },
+        "period": {
+          "type": "integer"
+        },
+        "startTime": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "endTime": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "originalSubject": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "isSpecialist": {
+          "type": "boolean"
+        },
+        "specialistName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "room": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "mode",
+        "dayIdx",
+        "period",
+        "startTime",
+        "endTime",
+        "subject",
+        "isSpecialist",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentNoteRecord": {
+      "title": "StudentNoteRecord",
+      "description": "Confidential daily student note (health, allergy, dismissal change, counseling).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "studentNumber": {
+          "type": "integer"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["보건·투약", "알레르기", "하교변경", "출결·상담"]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "timeLabel": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "studentName",
+        "studentNumber",
+        "category",
+        "content",
+        "resolved",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentRecord": {
+      "title": "StudentRecord",
+      "description": "Confidential homeroom student roster entry with attendance and bounded allergy codes.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "attendance": {
+          "type": "string",
+          "enum": ["출석", "결석", "지각", "조퇴"]
+        },
+        "allergies": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "number",
+        "name",
+        "attendance",
+        "allergies",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CalendarEventRecord": {
+      "title": "CalendarEventRecord",
+      "description": "School or classroom academic schedule event.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "time": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "category": {
+          "type": "string",
+          "enum": ["학교행사", "학년회의", "공개수업", "연수", "외부방문", "특별실"]
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "targetGrade": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "title", "date", "category", "createdAt", "updatedAt"]
+    },
+    "AdminTaskRecord": {
+      "title": "AdminTaskRecord",
+      "description": "Personal teacher checklist item or departmental official document deadline.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "assignee": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "type": {
+          "type": "string",
+          "enum": ["공문·보고", "개인업무"]
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "dueTime": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["접수", "검토중", "결재완료"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["긴급", "보통"]
+        },
+        "progressPct": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "department",
+        "assignee",
+        "type",
+        "dueDate",
+        "completed",
+        "status",
+        "priority",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SchoolCalendarEventRecord": {
+      "title": "SchoolCalendarEventRecord",
+      "description": "Shared school-wide academic calendar event visible and collaboratively editable by all verified teachers connected to the same NEIS school.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "time": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "category": {
+          "type": "string",
+          "enum": ["학교행사", "학년회의", "공개수업", "연수", "외부방문", "특별실"]
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "targetGrade": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "source": {
+          "type": "string",
+          "enum": ["manual", "neis"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "createdByUid",
+        "createdByName",
+        "title",
+        "date",
+        "category",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SchoolMemberAssignment": {
+      "title": "SchoolMemberAssignment",
+      "description": "Non-PII directory record linking a signed-in teacher at a school to their configured homeroom class or specialist subject assignment.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schoolId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["homeroom", "admin"]
+        },
+        "teacherType": {
+          "type": "string",
+          "enum": ["homeroom", "specialist"]
+        },
+        "grade": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "classNm": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "specialistSubject": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "specialistGrades": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "assignmentKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "assignmentLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "schoolId",
+        "schoolName",
+        "displayName",
+        "role",
+        "teacherType",
+        "assignmentKey",
+        "assignmentLabel",
+        "lastSyncedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SchoolBoardPost": {
+      "title": "SchoolBoardPost",
+      "description": "Shared school staff bulletin board post synchronized in real time across verified teachers connected to the same NEIS school.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "authorRoleLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["공지", "협조", "자료", "자유"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "authorUid",
+        "authorName",
+        "category",
+        "title",
+        "content",
+        "pinned",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Master teacher profile document (owner-only PII access, login metadata, and active class/specialist assignment link)."
+    },
+    "/users/{userId}/configs/{configId}": {
+      "schema": { "$ref": "#/entities/TeacherConfig" },
+      "description": "Teacher widget configuration, NEIS school metadata, and dashboard visibility settings."
+    },
+    "/users/{userId}/timetableSlots/{slotId}": {
+      "schema": { "$ref": "#/entities/TimetableSlot" },
+      "description": "Compact weekly timetable slots for homeroom or specialist mode."
+    },
+    "/users/{userId}/studentNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/StudentNoteRecord" },
+      "description": "Confidential student health, allergy, and dismissal notes (owner-only)."
+    },
+    "/users/{userId}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentRecord" },
+      "description": "Confidential class attendance and allergy roster (owner-only)."
+    },
+    "/users/{userId}/calendarEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEventRecord" },
+      "description": "Personal classroom schedule backup items."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/AdminTaskRecord" },
+      "description": "Personal teacher tasks and official document trackers."
+    },
+    "/schools/{schoolId}/calendarEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/SchoolCalendarEventRecord" },
+      "description": "Shared school-wide academic calendar events accessible to all verified teachers connected to the same NEIS school."
+    },
+    "/schools/{schoolId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/SchoolMemberAssignment" },
+      "description": "School-scoped non-PII teacher assignment directory linking logged-in teachers to their homeroom class or specialist subject."
+    },
+    "/schools/{schoolId}/boardPosts/{postId}": {
+      "schema": { "$ref": "#/entities/SchoolBoardPost" },
+      "description": "Shared school staff bulletin board posts synchronized in real time across verified teachers connected to the same NEIS school."
+    }
+  }
+}

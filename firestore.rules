@@ -1,0 +1,679 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Safety Net (default deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared hardened primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isConnectedToSchool(schoolId) {
+      let cfgPath = /databases/$(database)/documents/users/$(request.auth.uid)/configs/main;
+      return exists(cfgPath)
+        && get(cfgPath).data.neisOfficeCode is string
+        && get(cfgPath).data.neisSchoolCode is string
+        && get(cfgPath).data.neisSchoolCode.size() >= 1
+        && (get(cfgPath).data.neisOfficeCode + '_' + get(cfgPath).data.neisSchoolCode) == schoolId;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Pillar 2: Standalone Validation Blueprints (never call existing() or diff())
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoURL',
+          'authProvider', 'emailVerified', 'lastLoginAt', 'lastSyncedAt',
+          'role', 'teacherType', 'grade', 'classNm',
+          'specialistSubject', 'specialistGrades',
+          'schoolId', 'schoolName', 'assignmentKey', 'assignmentLabel',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() <= 100
+        && data.email is string && data.email.size() <= 200
+        && isValidOptionalString(data, 'photoURL', 500)
+        && isValidOptionalString(data, 'authProvider', 40)
+        && (!('emailVerified' in data) || data.emailVerified is bool)
+        && (!('lastLoginAt' in data) || data.lastLoginAt is timestamp)
+        && (!('lastSyncedAt' in data) || data.lastSyncedAt is timestamp)
+        && (!('role' in data) || data.role in ['homeroom', 'admin'])
+        && (!('teacherType' in data) || data.teacherType in ['homeroom', 'specialist'])
+        && isValidOptionalString(data, 'grade', 10)
+        && isValidOptionalString(data, 'classNm', 10)
+        && isValidOptionalString(data, 'specialistSubject', 40)
+        && isValidOptionalString(data, 'specialistGrades', 40)
+        && isValidOptionalString(data, 'schoolId', 40)
+        && isValidOptionalString(data, 'schoolName', 100)
+        && isValidOptionalString(data, 'assignmentKey', 60)
+        && isValidOptionalString(data, 'assignmentLabel', 80)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVisibleWidgets(vw) {
+      return vw is map
+        && vw.keys().hasAll([
+          'statusBar', 'timetable', 'miniTools', 'schedule', 'meal',
+          'attendanceNotes', 'tasks', 'portals',
+          'adminKpi', 'adminSchedule', 'adminStaff', 'adminDocs', 'adminOps'
+        ])
+        && vw.keys().hasOnly([
+          'statusBar', 'clock', 'timetable', 'dailySchedule', 'miniTools', 'schedule', 'board', 'meal', 'weeklyMeal',
+          'attendanceNotes', 'tasks', 'portals',
+          'adminKpi', 'adminSchedule', 'adminStaff', 'adminDocs', 'adminOps'
+        ])
+        && vw.statusBar is bool
+        && (!('clock' in vw) || vw.clock is bool)
+        && vw.timetable is bool
+        && (!('dailySchedule' in vw) || vw.dailySchedule is bool)
+        && vw.miniTools is bool
+        && vw.schedule is bool
+        && (!('board' in vw) || vw.board is bool)
+        && vw.meal is bool
+        && (!('weeklyMeal' in vw) || vw.weeklyMeal is bool)
+        && vw.attendanceNotes is bool
+        && vw.tasks is bool
+        && vw.portals is bool
+        && vw.adminKpi is bool
+        && vw.adminSchedule is bool
+        && vw.adminStaff is bool
+        && vw.adminDocs is bool
+        && vw.adminOps is bool;
+    }
+
+    function isValidTeacherConfig(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'role', 'teacherType', 'schoolYear', 'semester', 'gyeongnamRegion',
+          'grade', 'classNm', 'specialistSubject', 'specialistGrades', 'dockSide',
+          'alwaysOnTop', 'opacity', 'vibrancyBlur', 'themeMode', 'shortcut',
+          'privacyBlurDefault', 'regionId', 'neisSynced', 'neisOfficeCode',
+          'neisSchoolCode', 'neisSchoolName', 'visibleWidgets', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'role', 'teacherType', 'schoolYear', 'semester', 'gyeongnamRegion',
+          'grade', 'classNm', 'specialistSubject', 'specialistGrades', 'dockSide',
+          'alwaysOnTop', 'opacity', 'vibrancyBlur', 'themeMode', 'shortcut',
+          'privacyBlurDefault', 'regionId', 'neisSynced', 'neisSyncedAt',
+          'neisOfficeCode', 'neisSchoolCode', 'neisSchoolName', 'neisAddress', 'neisPhone',
+          'visibleWidgets', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.role in ['homeroom', 'admin']
+        && data.teacherType in ['homeroom', 'specialist']
+        && data.schoolYear is string && data.schoolYear.size() <= 10
+        && data.semester in ['1', '2']
+        && data.gyeongnamRegion is string && data.gyeongnamRegion.size() <= 30
+        && data.grade is string && data.grade.size() <= 10
+        && data.classNm is string && data.classNm.size() <= 10
+        && data.specialistSubject is string && data.specialistSubject.size() <= 40
+        && data.specialistGrades is string && data.specialistGrades.size() <= 40
+        && data.dockSide in ['left', 'right']
+        && data.alwaysOnTop is bool
+        && data.opacity is number && data.opacity >= 0.45 && data.opacity <= 1.0
+        && data.vibrancyBlur is bool
+        && data.themeMode in ['system', 'light', 'dark']
+        && data.shortcut is string && data.shortcut.size() <= 30
+        && data.privacyBlurDefault is bool
+        && data.regionId is string && data.regionId.size() <= 30
+        && data.neisSynced is bool
+        && isValidOptionalString(data, 'neisSyncedAt', 20)
+        && data.neisOfficeCode is string && data.neisOfficeCode.size() <= 10
+        && data.neisSchoolCode is string && data.neisSchoolCode.size() <= 20
+        && data.neisSchoolName is string && data.neisSchoolName.size() <= 100
+        && isValidOptionalString(data, 'neisAddress', 200)
+        && isValidOptionalString(data, 'neisPhone', 40)
+        && isValidVisibleWidgets(data.visibleWidgets)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTimetableSlot(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'mode', 'dayIdx', 'period', 'startTime', 'endTime',
+          'subject', 'isSpecialist', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'mode', 'dayIdx', 'period', 'startTime', 'endTime',
+          'subject', 'originalSubject', 'isSpecialist', 'specialistName', 'room', 'note',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.mode in ['homeroom', 'specialist']
+        && data.dayIdx is int && data.dayIdx >= 0 && data.dayIdx <= 4
+        && data.period is int && data.period >= 1 && data.period <= 6
+        && data.startTime is string && data.startTime.size() <= 10
+        && data.endTime is string && data.endTime.size() <= 10
+        && data.subject is string && data.subject.size() <= 40
+        && isValidOptionalString(data, 'originalSubject', 40)
+        && data.isSpecialist is bool
+        && isValidOptionalString(data, 'specialistName', 40)
+        && isValidOptionalString(data, 'room', 40)
+        && isValidOptionalString(data, 'note', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudentNote(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'studentName', 'studentNumber', 'category', 'content',
+          'resolved', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'studentName', 'studentNumber', 'category', 'content',
+          'timeLabel', 'resolved', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 40
+        && data.studentNumber is int && data.studentNumber >= 0 && data.studentNumber <= 99
+        && data.category in ['보건·투약', '알레르기', '하교변경', '출결·상담']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 300
+        && isValidOptionalString(data, 'timeLabel', 20)
+        && data.resolved is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'number', 'name', 'attendance', 'allergies', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'number', 'name', 'attendance', 'allergies', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.number is int && data.number >= 1 && data.number <= 99
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
+        && data.attendance in ['출석', '결석', '지각', '조퇴']
+        && data.allergies is list && data.allergies.size() <= 19
+        && (data.allergies.size() == 0 || (data.allergies[0] is int && data.allergies[0] >= 1 && data.allergies[0] <= 19))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCalendarEvent(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'date', 'category', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'date', 'time', 'category', 'location', 'targetGrade',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.date is string && data.date.size() <= 12 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidOptionalString(data, 'time', 20)
+        && data.category in ['학교행사', '학년회의', '공개수업', '연수', '외부방문', '특별실']
+        && isValidOptionalString(data, 'location', 80)
+        && isValidOptionalString(data, 'targetGrade', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminTask(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'department', 'assignee', 'type', 'dueDate',
+          'completed', 'status', 'priority', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'department', 'assignee', 'type', 'dueDate', 'dueTime',
+          'completed', 'status', 'priority', 'progressPct', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 150
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 50
+        && data.assignee is string && data.assignee.size() >= 1 && data.assignee.size() <= 50
+        && data.type in ['공문·보고', '개인업무']
+        && data.dueDate is string && data.dueDate.size() <= 12 && data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidOptionalString(data, 'dueTime', 20)
+        && data.completed is bool
+        && data.status in ['접수', '검토중', '결재완료']
+        && data.priority in ['긴급', '보통']
+        && (!('progressPct' in data) || (data.progressPct is int && data.progressPct >= 0 && data.progressPct <= 100))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolCalendarEvent(data, schoolId) {
+      return data.keys().hasAll([
+          'schoolId', 'createdByUid', 'createdByName', 'title', 'date', 'category',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'createdByUid', 'createdByName', 'title', 'date', 'time',
+          'category', 'location', 'targetGrade', 'source', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.schoolId)
+        && data.schoolId.size() >= 3 && data.schoolId.size() <= 40
+        && data.schoolId == schoolId
+        && isValidId(data.createdByUid)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 60
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.date is string && data.date.size() <= 12 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidOptionalString(data, 'time', 20)
+        && data.category in ['학교행사', '학년회의', '공개수업', '연수', '외부방문', '특별실']
+        && isValidOptionalString(data, 'location', 80)
+        && isValidOptionalString(data, 'targetGrade', 40)
+        && (!('source' in data) || data.source in ['manual', 'neis'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolMember(data, schoolId, memberId) {
+      return data.keys().hasAll([
+          'uid', 'schoolId', 'schoolName', 'displayName',
+          'role', 'teacherType', 'assignmentKey', 'assignmentLabel',
+          'lastSyncedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'schoolId', 'schoolName', 'displayName',
+          'role', 'teacherType', 'grade', 'classNm',
+          'specialistSubject', 'specialistGrades',
+          'assignmentKey', 'assignmentLabel',
+          'lastSyncedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == memberId
+        && isValidId(data.schoolId)
+        && data.schoolId.size() >= 3 && data.schoolId.size() <= 40
+        && data.schoolId == schoolId
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 100
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['homeroom', 'admin']
+        && data.teacherType in ['homeroom', 'specialist']
+        && isValidOptionalString(data, 'grade', 10)
+        && isValidOptionalString(data, 'classNm', 10)
+        && isValidOptionalString(data, 'specialistSubject', 40)
+        && isValidOptionalString(data, 'specialistGrades', 40)
+        && data.assignmentKey is string && data.assignmentKey.size() >= 1 && data.assignmentKey.size() <= 60
+        && data.assignmentLabel is string && data.assignmentLabel.size() >= 1 && data.assignmentLabel.size() <= 80
+        && data.lastSyncedAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolBoardPost(data, schoolId) {
+      return data.keys().hasAll([
+          'schoolId', 'authorUid', 'authorName', 'category', 'title', 'content',
+          'pinned', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'authorUid', 'authorName', 'authorRoleLabel',
+          'category', 'title', 'content', 'pinned', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.schoolId)
+        && data.schoolId.size() >= 3 && data.schoolId.size() <= 40
+        && data.schoolId == schoolId
+        && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && isValidOptionalString(data, 'authorRoleLabel', 80)
+        && data.category in ['공지', '협조', '자료', '자유']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 2000
+        && data.pinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 1. Master User Profile (strict PII owner-only access, no list)
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('lastLoginAt' in incoming()) || incoming().lastLoginAt == request.time)
+        && (!('lastSyncedAt' in incoming()) || incoming().lastSyncedAt == request.time);
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'email', 'photoURL', 'authProvider', 'emailVerified', 'lastLoginAt', 'updatedAt'
+            ])
+            && (!('lastLoginAt' in incoming()) || incoming().lastLoginAt == request.time)) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly([
+              'role', 'teacherType', 'grade', 'classNm', 'specialistSubject', 'specialistGrades',
+              'schoolId', 'schoolName', 'assignmentKey', 'assignmentLabel', 'lastSyncedAt', 'updatedAt'
+            ])
+            && incoming().lastSyncedAt == request.time)
+        );
+      allow delete: if false;
+
+      // 2. Teacher Widget Settings & NEIS School Config
+      match /configs/{configId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(configId) && parentUserExists(userId);
+        allow list: if isVerifiedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid && parentUserExists(userId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && configId == 'main'
+          && isValidTeacherConfig(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && configId == 'main'
+          && isValidTeacherConfig(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'role', 'teacherType', 'schoolYear', 'semester', 'gyeongnamRegion',
+            'grade', 'classNm', 'specialistSubject', 'specialistGrades', 'dockSide',
+            'alwaysOnTop', 'opacity', 'vibrancyBlur', 'themeMode', 'shortcut',
+            'privacyBlurDefault', 'regionId', 'neisSynced', 'neisSyncedAt',
+            'neisOfficeCode', 'neisSchoolCode', 'neisSchoolName', 'neisAddress', 'neisPhone',
+            'visibleWidgets', 'updatedAt'
+          ])
+          && parentUserExists(userId);
+        allow delete: if false;
+      }
+
+      // 3. Weekly Timetable Slots
+      match /timetableSlots/{slotId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(slotId) && parentUserExists(userId);
+        allow list: if isVerifiedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid && parentUserExists(userId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(slotId)
+          && isValidTimetableSlot(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(slotId)
+          && isValidTimetableSlot(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'subject', 'originalSubject', 'isSpecialist', 'specialistName', 'room', 'note',
+            'startTime', 'endTime', 'updatedAt'
+          ])
+          && parentUserExists(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(slotId) && parentUserExists(userId);
+      }
+
+      // 4. Confidential Student Notes
+      match /studentNotes/{noteId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(noteId) && parentUserExists(userId);
+        allow list: if isVerifiedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid && parentUserExists(userId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidStudentNote(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidStudentNote(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['resolved', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'studentNumber', 'category', 'content', 'timeLabel', 'resolved', 'updatedAt'])
+          )
+          && parentUserExists(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(noteId) && parentUserExists(userId);
+      }
+
+      // 5. Confidential Homeroom Student Roster (Attendance & Allergies)
+      match /students/{studentId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(studentId) && parentUserExists(userId);
+        allow list: if isVerifiedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid && parentUserExists(userId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(studentId)
+          && isValidStudent(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(studentId)
+          && isValidStudent(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['attendance', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'attendance', 'allergies', 'updatedAt'])
+          )
+          && parentUserExists(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(studentId) && parentUserExists(userId);
+      }
+
+      // 6. Calendar Events
+      match /calendarEvents/{eventId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(eventId) && parentUserExists(userId);
+        allow list: if isVerifiedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid && parentUserExists(userId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(eventId)
+          && isValidCalendarEvent(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(eventId)
+          && isValidCalendarEvent(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'time', 'category', 'location', 'targetGrade', 'updatedAt'])
+          && parentUserExists(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(eventId) && parentUserExists(userId);
+      }
+
+      // 7. Personal Tasks & Official Documents
+      match /tasks/{taskId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(taskId) && parentUserExists(userId);
+        allow list: if isVerifiedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid && parentUserExists(userId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(taskId)
+          && isValidAdminTask(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(taskId)
+          && isValidAdminTask(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'status', 'progressPct', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'department', 'assignee', 'dueDate', 'dueTime', 'completed', 'status', 'priority', 'progressPct', 'updatedAt'])
+          )
+          && parentUserExists(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(taskId) && parentUserExists(userId);
+      }
+    }
+
+    // 8. School-Wide Shared Academic Calendar Events (scoped strictly to connected NEIS school)
+    match /schools/{schoolId}/calendarEvents/{eventId} {
+      allow get: if isVerifiedUser()
+        && isValidId(schoolId)
+        && isValidId(eventId)
+        && (resource == null || resource.data.schoolId == schoolId)
+        && isConnectedToSchool(schoolId);
+      allow list: if isVerifiedUser()
+        && isValidId(schoolId)
+        && resource.data.schoolId == schoolId
+        && isConnectedToSchool(schoolId);
+      allow create: if isVerifiedUser()
+        && isValidId(schoolId)
+        && isValidId(eventId)
+        && isValidSchoolCalendarEvent(incoming(), schoolId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isConnectedToSchool(schoolId);
+      allow update: if isVerifiedUser()
+        && isValidId(schoolId)
+        && isValidId(eventId)
+        && isValidSchoolCalendarEvent(incoming(), schoolId)
+        && incoming().schoolId == existing().schoolId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().createdByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'time', 'category', 'location', 'targetGrade', 'updatedAt'])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'time', 'category', 'location', 'targetGrade', 'updatedAt']))
+        )
+        && isConnectedToSchool(schoolId);
+      allow delete: if isVerifiedUser()
+        && isValidId(schoolId)
+        && isValidId(eventId)
+        && existing().schoolId == schoolId
+        && isConnectedToSchool(schoolId);
+    }
+
+    // 9. School-Scoped Teacher Assignment Directory (non-PII, linked to homeroom class or specialist subject)
+    match /schools/{schoolId}/members/{memberId} {
+      allow get: if isVerifiedUser()
+        && isValidId(schoolId)
+        && isValidId(memberId)
+        && (resource == null || resource.data.schoolId == schoolId)
+        && isConnectedToSchool(schoolId);
+      allow list: if isVerifiedUser()
+        && isValidId(schoolId)
+        && resource.data.schoolId == schoolId
+        && isConnectedToSchool(schoolId);
+      allow create: if isVerifiedOwner(memberId)
+        && isValidId(schoolId)
+        && isValidId(memberId)
+        && isValidSchoolMember(incoming(), schoolId, memberId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastSyncedAt == request.time
+        && isConnectedToSchool(schoolId);
+      allow update: if isVerifiedOwner(memberId)
+        && isValidId(schoolId)
+        && isValidId(memberId)
+        && isValidSchoolMember(incoming(), schoolId, memberId)
+        && incoming().uid == existing().uid
+        && incoming().schoolId == existing().schoolId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().lastSyncedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'schoolName', 'role', 'teacherType', 'grade', 'classNm',
+          'specialistSubject', 'specialistGrades', 'assignmentKey', 'assignmentLabel',
+          'lastSyncedAt', 'updatedAt'
+        ])
+        && isConnectedToSchool(schoolId);
+      allow delete: if isVerifiedOwner(memberId)
+        && isValidId(schoolId)
+        && isValidId(memberId)
+        && existing().uid == request.auth.uid
+        && existing().schoolId == schoolId;
+    }
+
+    // 10. School-Wide Shared Staff Bulletin Board (scoped strictly to connected NEIS school)
+    match /schools/{schoolId}/boardPosts/{postId} {
+      allow get: if isVerifiedUser()
+        && isValidId(schoolId)
+        && isValidId(postId)
+        && (resource == null || resource.data.schoolId == schoolId)
+        && isConnectedToSchool(schoolId);
+      allow list: if isVerifiedUser()
+        && isValidId(schoolId)
+        && resource.data.schoolId == schoolId
+        && isConnectedToSchool(schoolId);
+      allow create: if isVerifiedUser()
+        && isValidId(schoolId)
+        && isValidId(postId)
+        && isValidSchoolBoardPost(incoming(), schoolId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isConnectedToSchool(schoolId);
+      allow update: if isVerifiedUser()
+        && isValidId(schoolId)
+        && isValidId(postId)
+        && isValidSchoolBoardPost(incoming(), schoolId)
+        && incoming().schoolId == existing().schoolId
+        && incoming().authorUid == existing().authorUid
+        && incoming().authorName == existing().authorName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Post Author can edit title, content, category, or pin state
+          (existing().authorUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'content', 'category', 'pinned', 'updatedAt'
+            ])) ||
+          // Tier 2: Same-school staff colleague can toggle pin state for important school notices
+          incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt'])
+        )
+        && isConnectedToSchool(schoolId);
+      allow delete: if isVerifiedUser()
+        && isValidId(schoolId)
+        && isValidId(postId)
+        && existing().schoolId == schoolId
+        && existing().authorUid == request.auth.uid
+        && isConnectedToSchool(schoolId);
+    }
+  }
+}

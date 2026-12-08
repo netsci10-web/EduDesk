@@ -1,0 +1,6 @@
+{
+  "name": "교실톡 데스크 위젯",
+  "description": "초등학교 교사용 Tauri 2.0 기반 엣지 도킹 데스크톱 위젯 프로토타입 및 Rust 구현 가이드. NEIS 시간표·급식, 출결 특이사항, 수업 미니 도구, 공문 마감 트래커, 기상청·미세먼지 경보를 한 화면에 제공합니다.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

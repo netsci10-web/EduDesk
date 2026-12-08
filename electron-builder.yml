@@ -1,0 +1,41 @@
+appId: kr.edudesk.desktop
+productName: 에듀데스크
+copyright: Copyright © 2026 EduDesk
+
+directories:
+  buildResources: electron/assets
+  output: dist-electron
+
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+
+extraResources:
+  - from: electron/assets
+    to: assets
+
+asar: true
+
+win:
+  icon: electron/assets/icon.ico
+  signAndEditExecutable: false
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 에듀데스크
+  artifactName: 에듀데스크-Setup-${version}.exe
+
+portable:
+  artifactName: 에듀데스크-Portable-${version}.exe
