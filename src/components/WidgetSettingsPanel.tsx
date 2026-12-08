@@ -225,14 +225,18 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
       .then((map) => {
         if (!active) return;
         setGradeClassMap(map);
-        const grades = Object.keys(map);
-        if (grades.length > 0) {
-          const validGrade = grades.includes(settings.grade) ? settings.grade : grades[0];
-          const classes = map[validGrade] || [];
-          const validClass = classes.includes(settings.classNm) ? settings.classNm : classes[0] || '1';
-          if (validGrade !== settings.grade || validClass !== settings.classNm) {
-            onUpdateSettings({ grade: validGrade, classNm: validClass });
-          }
+        const currentGrade = ['1', '2', '3', '4', '5', '6'].includes(settings.grade)
+          ? settings.grade
+          : '1';
+        const classesForGrade = map[currentGrade] || [];
+        const validClass =
+          classesForGrade.length > 0
+            ? classesForGrade.includes(settings.classNm)
+              ? settings.classNm
+              : classesForGrade[0]
+            : settings.classNm || '1';
+        if (currentGrade !== settings.grade || validClass !== settings.classNm) {
+          onUpdateSettings({ grade: currentGrade, classNm: validClass });
         }
       })
       .catch(() => {
@@ -248,8 +252,9 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
   }, [neisConfig.officeCode, neisConfig.schoolCode, settings.schoolYear]);
 
   const availableGrades = useMemo(() => {
-    const keys = Object.keys(gradeClassMap).sort((a, b) => Number(a) - Number(b));
-    return keys.length > 0 ? keys : ['1', '2', '3', '4', '5', '6'];
+    const base = ['1', '2', '3', '4', '5', '6'];
+    const extra = Object.keys(gradeClassMap).filter((g) => !base.includes(g));
+    return [...base, ...extra].sort((a, b) => Number(a) - Number(b));
   }, [gradeClassMap]);
 
   const availableClasses = useMemo(() => {
@@ -257,6 +262,30 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
     if (list && list.length > 0) return list;
     return Array.from({ length: 12 }, (_, i) => String(i + 1));
   }, [gradeClassMap, settings.grade]);
+
+  const handleGradeOrClassChange = (nextGrade: string, nextClassNm: string) => {
+    onUpdateSettings({ grade: nextGrade, classNm: nextClassNm });
+    if (
+      neisConfig.officeCode &&
+      neisConfig.schoolCode &&
+      settings.role === 'homeroom' &&
+      settings.teacherType === 'homeroom'
+    ) {
+      void fetchNeisWeekTimetable(
+        neisConfig,
+        nextGrade,
+        nextClassNm,
+        settings.schoolYear,
+        settings.semester
+      )
+        .then((weekly) => {
+          if (weekly) {
+            onSyncComplete({ weeklyTimetable: weekly });
+          }
+        })
+        .catch(() => {});
+    }
+  };
 
   const toggleSection = (key: SectionKey) => {
     // School section stays collapsed while synced until user explicitly clicks 동기화 해제
@@ -694,8 +723,18 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
                       <select
                         value={settings.gyeongnamRegion}
                         onChange={(e) => {
-                          onUpdateSettings({ gyeongnamRegion: e.target.value });
+                          const nextRegion = e.target.value;
+                          onUpdateSettings({ gyeongnamRegion: nextRegion });
                           setSchoolFilterText('');
+                          const schoolsInRegion = gnSchools.filter(
+                            (s) => s.gyeongnamRegion === nextRegion
+                          );
+                          if (
+                            schoolsInRegion.length > 0 &&
+                            !schoolsInRegion.some((s) => s.schoolCode === neisConfig.schoolCode)
+                          ) {
+                            handleSelectSchoolObj(schoolsInRegion[0]);
+                          }
                         }}
                         className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                       >
@@ -871,6 +910,55 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
                   </div>
                 )}
 
+                {/* NEIS 연동 학년 · 반 바로 선택 */}
+                {settings.role === 'homeroom' && settings.teacherType === 'homeroom' && (
+                  <div className="grid grid-cols-2 gap-2 pt-0.5">
+                    <div>
+                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                        담당 학년 {loadingClasses ? '(학급 조회 중…)' : ''}
+                      </label>
+                      <select
+                        value={settings.grade}
+                        onChange={(e) => {
+                          const nextGrade = e.target.value;
+                          const nextClasses = gradeClassMap[nextGrade];
+                          const nextClass =
+                            nextClasses && nextClasses.length > 0
+                              ? nextClasses.includes(settings.classNm)
+                                ? settings.classNm
+                                : nextClasses[0]
+                              : settings.classNm;
+                          handleGradeOrClassChange(nextGrade, nextClass);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-medium"
+                      >
+                        {availableGrades.map((g) => (
+                          <option key={g} value={g}>
+                            {g}학년
+                            {gradeClassMap[g]?.length ? ` (${gradeClassMap[g].length}개 학급)` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                        담당 반 {gradeClassMap[settings.grade]?.length ? `(1~${gradeClassMap[settings.grade].length}반)` : ''}
+                      </label>
+                      <select
+                        value={settings.classNm}
+                        onChange={(e) => handleGradeOrClassChange(settings.grade, e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-medium"
+                      >
+                        {availableClasses.map((c) => (
+                          <option key={c} value={c}>
+                            {c}반
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+
                 <button
                   type="button"
                   disabled={syncing}
@@ -878,7 +966,9 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
                   className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold transition-colors disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                  {syncing ? 'NEIS 불러오는 중…' : '선택 학교 NEIS 동기화 (시간표·학사·급식)'}
+                  {syncing
+                    ? 'NEIS 불러오는 중…'
+                    : `${neisConfig.schoolName} (${settings.grade}학년 ${settings.classNm}반) NEIS 동기화`}
                 </button>
 
                 {syncError && (
@@ -1012,19 +1102,20 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
                             onChange={(e) => {
                               const nextGrade = e.target.value;
                               const nextClasses = gradeClassMap[nextGrade];
-                              onUpdateSettings({
-                                grade: nextGrade,
-                                classNm:
-                                  nextClasses && nextClasses.length > 0
-                                    ? nextClasses[0]
-                                    : settings.classNm,
-                              });
+                              const nextClass =
+                                nextClasses && nextClasses.length > 0
+                                  ? nextClasses.includes(settings.classNm)
+                                    ? settings.classNm
+                                    : nextClasses[0]
+                                  : settings.classNm;
+                              handleGradeOrClassChange(nextGrade, nextClass);
                             }}
                             className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                           >
                             {availableGrades.map((g) => (
                               <option key={g} value={g}>
                                 {g}학년
+                                {gradeClassMap[g]?.length ? ` (${gradeClassMap[g].length}학급)` : ''}
                               </option>
                             ))}
                           </select>
@@ -1035,7 +1126,7 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
                           </label>
                           <select
                             value={settings.classNm}
-                            onChange={(e) => onUpdateSettings({ classNm: e.target.value })}
+                            onChange={(e) => handleGradeOrClassChange(settings.grade, e.target.value)}
                             className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                           >
                             {availableClasses.map((c) => (

@@ -420,16 +420,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const effectiveBottomCount: DashboardColumnCount = useMemo(() => {
     if (focusWidgetIds !== undefined) {
       const nonKpiCount = focusWidgetIds.filter((id) => id !== 'adminKpi').length;
-      return nonKpiCount <= 1 ? 1 : 2;
+      return nonKpiCount <= 1 && !layoutEditMode ? 1 : 2;
     }
     return columnCount;
-  }, [focusWidgetIds, columnCount]);
+  }, [focusWidgetIds, columnCount, layoutEditMode]);
 
   const normalizedCols = useMemo(() => {
     if (focusWidgetIds !== undefined) {
       const top = focusWidgetIds.filter((id) => id === 'adminKpi');
       const rest = focusWidgetIds.filter((id) => id !== 'adminKpi');
-      if (rest.length <= 1) return [top, rest];
+      if (rest.length <= 1 && !layoutEditMode) return [top, rest];
       const left: AdminWidgetId[] = [];
       const right: AdminWidgetId[] = [];
       rest.forEach((id, i) => {
@@ -439,7 +439,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return [top, left, right];
     }
     return normalizeLayoutColumns(layoutColumns, DEFAULT_ADMIN_LAYOUT, 1 + columnCount);
-  }, [focusWidgetIds, layoutColumns, columnCount]);
+  }, [focusWidgetIds, layoutColumns, columnCount, layoutEditMode]);
 
   const lanes: DashboardLaneConfig[] = useMemo(() => {
     const bottomNamesByCount: Record<DashboardColumnCount, string[]> = {
@@ -462,7 +462,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       isFullRow: true,
     };
 
-    if (layoutEditMode && !focusWidgetIds) {
+    if (layoutEditMode) {
       return [
         topLane,
         ...bottomNames.map((label, i) => ({
@@ -1558,7 +1558,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         lanes={lanes}
         visibleMap={visibleMap}
         labels={ADMIN_WIDGET_LABELS}
-        editMode={focusWidgetIds ? false : layoutEditMode}
+        editMode={layoutEditMode}
         columnCount={effectiveBottomCount}
         onChangeColumnCount={onChangeColumnCount}
         onChangeColumns={onChangeLayoutColumns}

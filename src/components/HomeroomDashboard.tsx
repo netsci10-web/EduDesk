@@ -529,14 +529,14 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
 
   const effectiveColCount: DashboardColumnCount = useMemo(() => {
     if (focusWidgetIds !== undefined) {
-      return focusWidgetIds.length <= 1 ? 1 : 2;
+      return focusWidgetIds.length <= 1 && !layoutEditMode ? 1 : 2;
     }
     return columnCount;
-  }, [focusWidgetIds, columnCount]);
+  }, [focusWidgetIds, columnCount, layoutEditMode]);
 
   const normalizedCols = useMemo(() => {
     if (focusWidgetIds !== undefined) {
-      if (focusWidgetIds.length <= 1) return [focusWidgetIds];
+      if (focusWidgetIds.length <= 1 && !layoutEditMode) return [focusWidgetIds];
       const left: HomeroomWidgetId[] = [];
       const right: HomeroomWidgetId[] = [];
       focusWidgetIds.forEach((id, i) => {
@@ -546,7 +546,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
       return [left, right];
     }
     return normalizeLayoutColumns(layoutColumns, DEFAULT_HOMEROOM_LAYOUT, columnCount);
-  }, [focusWidgetIds, layoutColumns, columnCount]);
+  }, [focusWidgetIds, layoutColumns, columnCount, layoutEditMode]);
 
   const lanes: DashboardLaneConfig[] = useMemo(() => {
     const laneNamesByCount: Record<DashboardColumnCount, string[]> = {
@@ -562,7 +562,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
       4: 'lg:col-span-3',
     };
     const laneNames = laneNamesByCount[effectiveColCount];
-    if (layoutEditMode && !focusWidgetIds) {
+    if (layoutEditMode) {
       return laneNames.map((label, i) => ({
         id: `hr-lane-${i}`,
         label,
@@ -1907,7 +1907,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
       lanes={lanes}
       visibleMap={visibleMap}
       labels={HOMEROOM_WIDGET_LABELS}
-      editMode={focusWidgetIds ? false : layoutEditMode}
+      editMode={layoutEditMode}
       columnCount={effectiveColCount}
       onChangeColumnCount={onChangeColumnCount}
       onChangeColumns={onChangeLayoutColumns}

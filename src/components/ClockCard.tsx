@@ -580,6 +580,7 @@ export const ClockCard: React.FC<ClockCardProps> = ({
   clockOnlyMode = false,
   onToggleClockOnly,
 }) => {
+  const [showControls, setShowControls] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
 
   const activeAnalogTheme = useMemo(
@@ -615,7 +616,7 @@ export const ClockCard: React.FC<ClockCardProps> = ({
           e.stopPropagation();
           onToggleClockOnly?.();
         }}
-        title="시계를 더블클릭하면 상단과 전체 위젯이 다시 펼쳐집니다"
+        title="시계를 더블클릭하면 전체 대시보드가 다시 펼쳐집니다"
         className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-xl p-3 cursor-pointer select-none"
       >
         {prefs.mode === 'analog' ? (
@@ -649,50 +650,85 @@ export const ClockCard: React.FC<ClockCardProps> = ({
     );
   }
 
+  const controlsVisible = showControls || isEditing;
+
   return (
-    <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80 dark:border-slate-800">
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            시계
-          </h2>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-            {prefs.mode === 'analog' ? '아날로그' : '디지털'} · {activeThemeName}
-          </p>
+    <div className="h-full bg-white/95 dark:bg-slate-900/95 border border-slate-200/85 dark:border-slate-800 rounded-2xl shadow-[0_2px_8px_rgba(15,23,42,0.04)] p-3.5 flex flex-col justify-center">
+      {/* Header with Edit Button — ONLY shown after double-clicking the clock widget */}
+      {controlsVisible && (
+        <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-200/80 dark:border-slate-800">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              시계
+            </h2>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+              {prefs.mode === 'analog' ? '아날로그' : '디지털'} · {activeThemeName}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onToggleClockOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEditing(false);
+                  setShowControls(false);
+                  onToggleClockOnly();
+                }}
+                className="px-2 py-1 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                시계만 보기
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (isEditing) {
+                  setIsEditing(false);
+                  setShowControls(false);
+                } else {
+                  setIsEditing(true);
+                }
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border whitespace-nowrap shrink-0 transition-colors ${
+                isEditing
+                  ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+                  : 'border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60'
+              }`}
+            >
+              {isEditing ? (
+                <>
+                  <Check className="w-3 h-3" />
+                  완료
+                </>
+              ) : (
+                <>
+                  <Edit3 className="w-3 h-3" />
+                  수정
+                </>
+              )}
+            </button>
+          </div>
         </div>
+      )}
 
-        <button
-          type="button"
-          onClick={() => setIsEditing((v) => !v)}
-          className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
-            isEditing
-              ? 'border-teal-600 bg-teal-600 text-white hover:bg-teal-700'
-              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-          }`}
-        >
-          {isEditing ? (
-            <>
-              <Check className="w-3 h-3" />
-              완료
-            </>
-          ) : (
-            <>
-              <Edit3 className="w-3 h-3" />
-              수정
-            </>
-          )}
-        </button>
-      </div>
-
-      {/* Clock Display (Double-click to collapse upper bar & other widgets so only the clock remains) */}
+      {/* Clock Display (Double-click to show/hide the Edit button) */}
       <div
         onDoubleClick={(e) => {
           e.stopPropagation();
-          onToggleClockOnly?.();
+          if (controlsVisible) {
+            setIsEditing(false);
+            setShowControls(false);
+          } else {
+            setShowControls(true);
+          }
         }}
-        title="시계를 더블클릭하면 윗부분과 다른 위젯을 접고 시계만 표시합니다"
-        className="mt-3 cursor-pointer select-none"
+        title={
+          controlsVisible
+            ? '시계를 더블클릭하면 수정 버튼을 숨기고 시계만 표시합니다'
+            : '시계를 더블클릭하면 테마·형식 수정 버튼이 나타납니다'
+        }
+        className="cursor-pointer select-none"
       >
         {prefs.mode === 'analog' ? (
           <div
@@ -729,7 +765,7 @@ export const ClockCard: React.FC<ClockCardProps> = ({
               onClick={() => handleModeChange('analog')}
               className={`py-1.5 text-xs font-semibold rounded-md transition-colors ${
                 prefs.mode === 'analog'
-                  ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-xs'
+                  ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
               }`}
             >
@@ -740,7 +776,7 @@ export const ClockCard: React.FC<ClockCardProps> = ({
               onClick={() => handleModeChange('digital')}
               className={`py-1.5 text-xs font-semibold rounded-md transition-colors ${
                 prefs.mode === 'digital'
-                  ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-xs'
+                  ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
               }`}
             >
@@ -760,7 +796,7 @@ export const ClockCard: React.FC<ClockCardProps> = ({
                     onClick={() => onUpdatePrefs({ analogTheme: theme.id })}
                     className={`w-full px-2.5 py-2 rounded-lg border text-left flex items-center justify-between gap-2 transition-colors ${
                       selected
-                        ? 'border-teal-600 bg-teal-50/80 dark:bg-teal-950/50 text-teal-950 dark:text-teal-100'
+                        ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/50 text-blue-950 dark:text-blue-100'
                         : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-800 dark:text-slate-200'
                     }`}
                   >
@@ -786,7 +822,7 @@ export const ClockCard: React.FC<ClockCardProps> = ({
                       </div>
                     </div>
                     {selected && (
-                      <Check className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                      <Check className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                     )}
                   </button>
                 );
@@ -803,7 +839,7 @@ export const ClockCard: React.FC<ClockCardProps> = ({
                     onClick={() => onUpdatePrefs({ digitalTheme: theme.id })}
                     className={`w-full px-2.5 py-2 rounded-lg border text-left flex items-center justify-between gap-2 transition-colors ${
                       selected
-                        ? 'border-teal-600 bg-teal-50/80 dark:bg-teal-950/50 text-teal-950 dark:text-teal-100'
+                        ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/50 text-blue-950 dark:text-blue-100'
                         : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-800 dark:text-slate-200'
                     }`}
                   >
@@ -826,7 +862,7 @@ export const ClockCard: React.FC<ClockCardProps> = ({
                       </div>
                     </div>
                     {selected && (
-                      <Check className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                      <Check className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                     )}
                   </button>
                 );
@@ -841,7 +877,7 @@ export const ClockCard: React.FC<ClockCardProps> = ({
               onClick={() => onUpdatePrefs({ showSeconds: !prefs.showSeconds })}
               className={`flex-1 py-1.5 px-2 rounded-lg border font-medium transition-colors ${
                 prefs.showSeconds
-                  ? 'border-teal-600 bg-teal-50/70 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300'
+                  ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 text-blue-800 dark:text-blue-300'
                   : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
               }`}
             >
@@ -852,7 +888,7 @@ export const ClockCard: React.FC<ClockCardProps> = ({
               onClick={() => onUpdatePrefs({ use24Hour: !prefs.use24Hour })}
               className={`flex-1 py-1.5 px-2 rounded-lg border font-medium transition-colors ${
                 prefs.use24Hour
-                  ? 'border-teal-600 bg-teal-50/70 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300'
+                  ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 text-blue-800 dark:text-blue-300'
                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
               }`}
             >

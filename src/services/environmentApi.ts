@@ -1,3 +1,4 @@
+import gyeongnamSchoolsJson from '../data/gyeongnamSchools.json';
 import { ALL_GYEONGNAM_REGIONS, KOREAN_REGIONS } from '../data/initialData';
 import type {
   CalendarEvent,
@@ -13,8 +14,11 @@ import type {
 
 const REGISTERED_NEIS_API_KEY: string = import.meta.env.VITE_NEIS_API_KEY ?? '';
 
+const BUNDLED_GYEONGNAM_SCHOOLS: NeisSchoolSearchResult[] =
+  gyeongnamSchoolsJson as NeisSchoolSearchResult[];
+
 export function hasRegisteredNeisKey(): boolean {
-  return Boolean(REGISTERED_NEIS_API_KEY.trim());
+  return Boolean(REGISTERED_NEIS_API_KEY.trim()) || BUNDLED_GYEONGNAM_SCHOOLS.length > 0;
 }
 
 function mapWmoCodeToKorean(code: number): string {
@@ -147,65 +151,87 @@ export function parseNeisDishString(raw: string): MealDish[] {
 let gyeongnamSchoolsCache: NeisSchoolSearchResult[] | null = null;
 
 /**
- * Mirrors neis_time (https://netsci10-web.github.io/neis_time/) dynamic Gyeongnam school loader:
- * Fetches all S10 elementary schools and classifies 창원/마산/진해 + 시/군 regions from ORG_RDNMA.
+ * Loads all 524 Gyeongnam (S10) elementary schools classified by 창원/마산/진해 + 시/군 regions.
+ * Uses the complete bundled S10 school directory so all 524 schools appear immediately even when
+ * NEIS Open API sample mode caps unauthenticated requests at 5 rows.
  */
 export async function loadGyeongnamElementarySchools(): Promise<NeisSchoolSearchResult[]> {
-  if (gyeongnamSchoolsCache) return gyeongnamSchoolsCache;
-
-  const params = new URLSearchParams({
-    Type: 'json',
-    pIndex: '1',
-    pSize: '1000',
-    ATPT_OFCDC_SC_CODE: 'S10',
-    SCHUL_KND_SC_NM: '초등학교',
-  });
-  if (REGISTERED_NEIS_API_KEY) {
-    params.set('KEY', REGISTERED_NEIS_API_KEY);
+  if (gyeongnamSchoolsCache && gyeongnamSchoolsCache.length > 0) {
+    return gyeongnamSchoolsCache;
   }
 
-  const res = await fetch(`https://open.neis.go.kr/hub/schoolInfo?${params.toString()}`);
-  if (!res.ok) {
-    throw new Error('경남 초등학교 목록을 불러오지 못했습니다.');
+  if (!REGISTERED_NEIS_API_KEY.trim()) {
+    gyeongnamSchoolsCache = BUNDLED_GYEONGNAM_SCHOOLS;
+    return BUNDLED_GYEONGNAM_SCHOOLS;
   }
-  const data = await res.json();
-  const rows: Array<Record<string, string>> = data?.schoolInfo?.[1]?.row ?? [];
 
-  const list: NeisSchoolSearchResult[] = [];
-  rows.forEach((row) => {
-    const addr = row.ORG_RDNMA || '';
-    let region = '';
-    if (addr.includes('창원시')) {
-      region =
-        addr.includes('마산합포구') || addr.includes('마산회원구')
-          ? '마산'
-          : addr.includes('진해구')
-          ? '진해'
-          : '창원';
-    } else {
-      for (const r of ALL_GYEONGNAM_REGIONS) {
-        if (r !== '창원' && r !== '마산' && r !== '진해' && (addr.includes(`${r}시`) || addr.includes(`${r}군`))) {
-          region = r;
-          break;
+  try {
+    const params = new URLSearchParams({
+      Type: 'json',
+      pIndex: '1',
+      pSize: '1000',
+      ATPT_OFCDC_SC_CODE: 'S10',
+      SCHUL_KND_SC_NM: '초등학교',
+      KEY: REGISTERED_NEIS_API_KEY.trim(),
+    });
+
+    const res = await fetch(`https://open.neis.go.kr/hub/schoolInfo?${params.toString()}`);
+    if (!res.ok) {
+      gyeongnamSchoolsCache = BUNDLED_GYEONGNAM_SCHOOLS;
+      return BUNDLED_GYEONGNAM_SCHOOLS;
+    }
+    const data = await res.json();
+    const rows: Array<Record<string, string>> = data?.schoolInfo?.[1]?.row ?? [];
+
+    const list: NeisSchoolSearchResult[] = [];
+    rows.forEach((row) => {
+      const addr = `${row.ORG_RDNMA || ''} ${row.JU_ORG_NM || ''}`;
+      let region = '';
+      if (addr.includes('창원시') || addr.includes('창원교육지원청')) {
+        region =
+          addr.includes('마산합포구') || addr.includes('마산회원구')
+            ? '마산'
+            : addr.includes('진해구')
+            ? '진해'
+            : '창원';
+      } else {
+        for (const r of ALL_GYEONGNAM_REGIONS) {
+          if (
+            r !== '창원' &&
+            r !== '마산' &&
+            r !== '진해' &&
+            (addr.includes(`${r}시`) || addr.includes(`${r}군`) || addr.includes(`${r}교육지원청`))
+          ) {
+            region = r;
+            break;
+          }
         }
       }
-    }
-    if (region) {
-      list.push({
-        officeCode: row.ATPT_OFCDC_SC_CODE,
-        officeName: row.ATPT_OFCDC_SC_NM,
-        schoolCode: row.SD_SCHUL_CODE,
-        schoolName: row.SCHUL_NM,
-        address: addr,
-        phone: row.ORG_TELNO || '-',
-        gyeongnamRegion: region,
-      });
-    }
-  });
+      if (region) {
+        list.push({
+          officeCode: row.ATPT_OFCDC_SC_CODE,
+          officeName: row.ATPT_OFCDC_SC_NM,
+          schoolCode: row.SD_SCHUL_CODE,
+          schoolName: row.SCHUL_NM,
+          address: (row.ORG_RDNMA || '').trim(),
+          phone: row.ORG_TELNO || '-',
+          gyeongnamRegion: region,
+        });
+      }
+    });
 
-  list.sort((a, b) => a.schoolName.localeCompare(b.schoolName, 'ko'));
-  gyeongnamSchoolsCache = list;
-  return list;
+    if (list.length < 50) {
+      gyeongnamSchoolsCache = BUNDLED_GYEONGNAM_SCHOOLS;
+      return BUNDLED_GYEONGNAM_SCHOOLS;
+    }
+
+    list.sort((a, b) => a.schoolName.localeCompare(b.schoolName, 'ko'));
+    gyeongnamSchoolsCache = list;
+    return list;
+  } catch {
+    gyeongnamSchoolsCache = BUNDLED_GYEONGNAM_SCHOOLS;
+    return BUNDLED_GYEONGNAM_SCHOOLS;
+  }
 }
 
 export async function searchNeisSchools(
@@ -215,74 +241,136 @@ export async function searchNeisSchools(
   const query = schoolNameQuery.trim();
   if (!query) return [];
 
-  const params = new URLSearchParams({
-    Type: 'json',
-    pIndex: '1',
-    pSize: '30',
-    SCHUL_KND_SC_NM: '초등학교',
-    SCHUL_NM: query,
-  });
-  if (REGISTERED_NEIS_API_KEY) {
-    params.set('KEY', REGISTERED_NEIS_API_KEY);
-  }
-  if (officeCode && officeCode !== 'ALL') {
-    params.set('ATPT_OFCDC_SC_CODE', officeCode);
+  const localMatches: NeisSchoolSearchResult[] = [];
+  if (!officeCode || officeCode === 'ALL' || officeCode === 'S10') {
+    for (const s of BUNDLED_GYEONGNAM_SCHOOLS) {
+      if (s.schoolName.includes(query) || s.address.includes(query)) {
+        localMatches.push(s);
+      }
+    }
   }
 
-  const res = await fetch(`https://open.neis.go.kr/hub/schoolInfo?${params.toString()}`);
-  if (!res.ok) {
-    throw new Error('NEIS 학교 검색 요청에 실패했습니다.');
+  try {
+    const params = new URLSearchParams({
+      Type: 'json',
+      pIndex: '1',
+      pSize: '50',
+      SCHUL_KND_SC_NM: '초등학교',
+      SCHUL_NM: query,
+    });
+    if (REGISTERED_NEIS_API_KEY.trim()) {
+      params.set('KEY', REGISTERED_NEIS_API_KEY.trim());
+    }
+    if (officeCode && officeCode !== 'ALL') {
+      params.set('ATPT_OFCDC_SC_CODE', officeCode);
+    }
+
+    const res = await fetch(`https://open.neis.go.kr/hub/schoolInfo?${params.toString()}`);
+    if (!res.ok) return localMatches;
+    const data = await res.json();
+    const rows: Array<Record<string, string>> = data?.schoolInfo?.[1]?.row ?? [];
+    const seen = new Set(localMatches.map((s) => `${s.officeCode}-${s.schoolCode}`));
+    const merged = [...localMatches];
+
+    rows.forEach((r) => {
+      const key = `${r.ATPT_OFCDC_SC_CODE}-${r.SD_SCHUL_CODE}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push({
+          officeCode: r.ATPT_OFCDC_SC_CODE,
+          officeName: r.ATPT_OFCDC_SC_NM,
+          schoolCode: r.SD_SCHUL_CODE,
+          schoolName: r.SCHUL_NM,
+          address: r.ORG_RDNMA || '',
+          phone: r.ORG_TELNO || '-',
+        });
+      }
+    });
+    return merged;
+  } catch {
+    return localMatches;
   }
-  const data = await res.json();
-  const rows: Array<Record<string, string>> = data?.schoolInfo?.[1]?.row ?? [];
-  return rows.map((r) => ({
-    officeCode: r.ATPT_OFCDC_SC_CODE,
-    officeName: r.ATPT_OFCDC_SC_NM,
-    schoolCode: r.SD_SCHUL_CODE,
-    schoolName: r.SCHUL_NM,
-    address: r.ORG_RDNMA || '',
-    phone: r.ORG_TELNO || '-',
-  }));
+}
+
+async function fetchClassStructureForYear(
+  officeCode: string,
+  schoolCode: string,
+  schoolYear: string
+): Promise<Record<string, string[]>> {
+  const grades = ['1', '2', '3', '4', '5', '6'];
+  const map: Record<string, string[]> = {};
+
+  await Promise.all(
+    grades.map(async (grade) => {
+      try {
+        const params = new URLSearchParams({
+          Type: 'json',
+          pIndex: '1',
+          pSize: '100',
+          ATPT_OFCDC_SC_CODE: officeCode.trim().toUpperCase(),
+          SD_SCHUL_CODE: schoolCode.trim(),
+          AY: schoolYear,
+          GRADE: grade,
+        });
+        if (REGISTERED_NEIS_API_KEY.trim()) {
+          params.set('KEY', REGISTERED_NEIS_API_KEY.trim());
+        }
+
+        const res = await fetch(`https://open.neis.go.kr/hub/classInfo?${params.toString()}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const totalCount = Number(data?.classInfo?.[0]?.head?.[0]?.list_total_count ?? 0);
+        const rows: Array<Record<string, string>> = data?.classInfo?.[1]?.row ?? [];
+
+        const classes: string[] = [];
+        rows.forEach((r) => {
+          const c = (r.CLASS_NM || '').trim();
+          if (c && !classes.includes(c)) {
+            classes.push(c);
+          }
+        });
+
+        // If NEIS sample mode capped rows at 5 while list_total_count > 5, fill numeric classes 1..totalCount
+        const allNumeric = classes.length > 0 && classes.every((c) => /^\d+$/.test(c));
+        if (totalCount > classes.length && (allNumeric || classes.length === 0)) {
+          for (let n = 1; n <= totalCount; n++) {
+            const s = String(n);
+            if (!classes.includes(s)) {
+              classes.push(s);
+            }
+          }
+        }
+
+        classes.sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
+        if (classes.length > 0) {
+          map[grade] = classes;
+        }
+      } catch {
+        // ignore individual grade error
+      }
+    })
+  );
+
+  return map;
 }
 
 /**
- * Mirrors neis_time `fetchAndUpdateSchoolStructure`:
- * Fetches real grade -> class list for a school & academic year from NEIS classInfo API.
+ * Fetches real grade (1~6학년) -> class list for a school & academic year from NEIS classInfo API.
+ * Queries per grade (GRADE=1..6) so NEIS sample mode never truncates grades 2~6, and falls back
+ * to the previous academic year if the school hasn't registered classInfo for the new year yet.
  */
 export async function fetchNeisClassStructure(
   officeCode: string,
   schoolCode: string,
   schoolYear: string
 ): Promise<Record<string, string[]>> {
-  const params = new URLSearchParams({
-    Type: 'json',
-    pIndex: '1',
-    pSize: '1000',
-    ATPT_OFCDC_SC_CODE: officeCode.trim().toUpperCase(),
-    SD_SCHUL_CODE: schoolCode.trim(),
-    AY: schoolYear,
-  });
-  if (REGISTERED_NEIS_API_KEY) {
-    params.set('KEY', REGISTERED_NEIS_API_KEY);
+  let map = await fetchClassStructureForYear(officeCode, schoolCode, schoolYear);
+
+  if (Object.keys(map).length === 0) {
+    const prevYear = String((parseInt(schoolYear, 10) || 2026) - 1);
+    map = await fetchClassStructureForYear(officeCode, schoolCode, prevYear);
   }
 
-  const res = await fetch(`https://open.neis.go.kr/hub/classInfo?${params.toString()}`);
-  if (!res.ok) return {};
-  const data = await res.json();
-  const rows: Array<Record<string, string>> = data?.classInfo?.[1]?.row ?? [];
-
-  const map: Record<string, string[]> = {};
-  rows.forEach((r) => {
-    const g = String(parseInt(r.GRADE, 10));
-    const c = (r.CLASS_NM || '').trim();
-    if (!g || g === 'NaN' || !c) return;
-    if (!map[g]) map[g] = [];
-    if (!map[g].includes(c)) map[g].push(c);
-  });
-
-  Object.keys(map).forEach((g) => {
-    map[g].sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
-  });
   return map;
 }
 
@@ -298,8 +386,8 @@ export async function fetchNeisTodayMeal(config: NeisConfig): Promise<MealInfo |
     SD_SCHUL_CODE: config.schoolCode.trim(),
     MLSV_YMD: ymd,
   });
-  if (REGISTERED_NEIS_API_KEY) {
-    params.set('KEY', REGISTERED_NEIS_API_KEY);
+  if (REGISTERED_NEIS_API_KEY.trim()) {
+    params.set('KEY', REGISTERED_NEIS_API_KEY.trim());
   }
 
   const res = await fetch(`https://open.neis.go.kr/hub/mealServiceDietInfo?${params.toString()}`);
@@ -364,8 +452,8 @@ export async function fetchNeisWeekMeals(config: NeisConfig): Promise<WeeklyMeal
     MLSV_FROM_YMD: fmtCompact(mon),
     MLSV_TO_YMD: fmtCompact(fri),
   });
-  if (REGISTERED_NEIS_API_KEY) {
-    params.set('KEY', REGISTERED_NEIS_API_KEY);
+  if (REGISTERED_NEIS_API_KEY.trim()) {
+    params.set('KEY', REGISTERED_NEIS_API_KEY.trim());
   }
 
   const res = await fetch(`https://open.neis.go.kr/hub/mealServiceDietInfo?${params.toString()}`);
@@ -377,7 +465,6 @@ export async function fetchNeisWeekMeals(config: NeisConfig): Promise<WeeklyMeal
   rows.forEach((row) => {
     const idx = dateToIdx.get(row.MLSV_YMD || '');
     if (idx === undefined) return;
-    // Prefer lunch ('2') if multiple meal types exist for the same day
     const isLunch = row.MMEAL_SC_CODE === '2';
     if (weekSkeleton[idx].dishes.length > 0 && !isLunch) return;
     weekSkeleton[idx] = {
@@ -399,6 +486,58 @@ const ELEMENTARY_PERIOD_TIMES: Record<number, { start: string; end: string }> = 
   6: { start: '13:50', end: '14:30' },
 };
 
+async function fetchNeisSingleDayTimetableRows(
+  config: NeisConfig,
+  ymd: string,
+  grade: string,
+  classNm: string,
+  schoolYear?: string,
+  semester?: '1' | '2'
+): Promise<Array<Record<string, string>>> {
+  const buildParams = (perio?: string) => {
+    const params = new URLSearchParams({
+      Type: 'json',
+      pIndex: '1',
+      pSize: '50',
+      ATPT_OFCDC_SC_CODE: config.officeCode.trim().toUpperCase(),
+      SD_SCHUL_CODE: config.schoolCode.trim(),
+      ALL_TI_YMD: ymd,
+      GRADE: grade.trim(),
+      CLASS_NM: classNm.trim(),
+    });
+    if (schoolYear) params.set('AY', schoolYear);
+    if (semester) params.set('SEM', semester);
+    if (perio) params.set('PERIO', perio);
+    if (REGISTERED_NEIS_API_KEY.trim()) {
+      params.set('KEY', REGISTERED_NEIS_API_KEY.trim());
+    }
+    return params;
+  };
+
+  try {
+    const res = await fetch(`https://open.neis.go.kr/hub/elsTimetable?${buildParams().toString()}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const totalCount = Number(data?.elsTimetable?.[0]?.head?.[0]?.list_total_count ?? 0);
+    const rows: Array<Record<string, string>> = [...(data?.elsTimetable?.[1]?.row ?? [])];
+
+    // If NEIS sample mode capped at 5 rows and 6th period exists, fetch period 6 explicitly
+    if (totalCount > rows.length && !rows.some((r) => String(r.PERIO) === '6')) {
+      const p6Res = await fetch(
+        `https://open.neis.go.kr/hub/elsTimetable?${buildParams('6').toString()}`
+      );
+      if (p6Res.ok) {
+        const p6Data = await p6Res.json();
+        const p6Rows: Array<Record<string, string>> = p6Data?.elsTimetable?.[1]?.row ?? [];
+        rows.push(...p6Rows);
+      }
+    }
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchNeisTodayTimetable(
   config: NeisConfig,
   grade: string,
@@ -411,26 +550,14 @@ export async function fetchNeisTodayTimetable(
     today.getDate()
   ).padStart(2, '0')}`;
 
-  const params = new URLSearchParams({
-    Type: 'json',
-    pIndex: '1',
-    pSize: '100',
-    ATPT_OFCDC_SC_CODE: config.officeCode.trim().toUpperCase(),
-    SD_SCHUL_CODE: config.schoolCode.trim(),
-    ALL_TI_YMD: ymd,
-    GRADE: grade.trim(),
-    CLASS_NM: classNm.trim(),
-  });
-  if (schoolYear) params.set('AY', schoolYear);
-  if (semester) params.set('SEM', semester);
-  if (REGISTERED_NEIS_API_KEY) {
-    params.set('KEY', REGISTERED_NEIS_API_KEY);
-  }
-
-  const res = await fetch(`https://open.neis.go.kr/hub/elsTimetable?${params.toString()}`);
-  if (!res.ok) return null;
-  const data = await res.json();
-  const rows: Array<Record<string, string>> = data?.elsTimetable?.[1]?.row ?? [];
+  const rows = await fetchNeisSingleDayTimetableRows(
+    config,
+    ymd,
+    grade,
+    classNm,
+    schoolYear,
+    semester
+  );
   if (rows.length === 0) return null;
 
   return rows
@@ -451,55 +578,36 @@ export async function fetchNeisTodayTimetable(
     .sort((a, b) => a.period - b.period);
 }
 
-/**
- * Fetches full Mon-Fri weekly elementary timetable in one NEIS elsTimetable call.
- */
-export async function fetchNeisWeekTimetable(
+async function fetchWeekTimetableForBaseDate(
+  baseMonday: Date,
   config: NeisConfig,
   grade: string,
   classNm: string,
   schoolYear?: string,
   semester?: '1' | '2'
 ): Promise<Record<0 | 1 | 2 | 3 | 4, TimetablePeriod[]> | null> {
-  const now = new Date();
-  const diffToMon = now.getDay() === 0 ? -6 : 1 - now.getDay();
-  const mon = new Date(now);
-  mon.setDate(now.getDate() + diffToMon);
-  const fri = new Date(mon);
-  fri.setDate(mon.getDate() + 4);
-
   const fmt = (d: Date) =>
     `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
 
-  const dateToDayIdx = new Map<string, 0 | 1 | 2 | 3 | 4>();
-  ([0, 1, 2, 3, 4] as const).forEach((offset) => {
-    const d = new Date(mon);
-    d.setDate(mon.getDate() + offset);
-    dateToDayIdx.set(fmt(d), offset);
-  });
+  const dayOffsets = [0, 1, 2, 3, 4] as const;
+  const dayResults = await Promise.all(
+    dayOffsets.map(async (offset) => {
+      const d = new Date(baseMonday);
+      d.setDate(baseMonday.getDate() + offset);
+      const rows = await fetchNeisSingleDayTimetableRows(
+        config,
+        fmt(d),
+        grade,
+        classNm,
+        schoolYear,
+        semester
+      );
+      return { offset, rows };
+    })
+  );
 
-  const params = new URLSearchParams({
-    Type: 'json',
-    pIndex: '1',
-    pSize: '200',
-    ATPT_OFCDC_SC_CODE: config.officeCode.trim().toUpperCase(),
-    SD_SCHUL_CODE: config.schoolCode.trim(),
-    TI_FROM_YMD: fmt(mon),
-    TI_TO_YMD: fmt(fri),
-    GRADE: grade.trim(),
-    CLASS_NM: classNm.trim(),
-  });
-  if (schoolYear) params.set('AY', schoolYear);
-  if (semester) params.set('SEM', semester);
-  if (REGISTERED_NEIS_API_KEY) {
-    params.set('KEY', REGISTERED_NEIS_API_KEY);
-  }
-
-  const res = await fetch(`https://open.neis.go.kr/hub/elsTimetable?${params.toString()}`);
-  if (!res.ok) return null;
-  const data = await res.json();
-  const rows: Array<Record<string, string>> = data?.elsTimetable?.[1]?.row ?? [];
-  if (rows.length === 0) return null;
+  const totalFetchedRows = dayResults.reduce((acc, item) => acc + item.rows.length, 0);
+  if (totalFetchedRows === 0) return null;
 
   const emptyDay = (): TimetablePeriod[] =>
     [1, 2, 3, 4, 5, 6].map((p) => ({
@@ -517,21 +625,72 @@ export async function fetchNeisWeekTimetable(
     4: emptyDay(),
   };
 
-  rows.forEach((r) => {
-    const dayIdx = dateToDayIdx.get(r.ALL_TI_YMD);
-    const period = parseInt(r.PERIO, 10);
-    if (dayIdx === undefined || Number.isNaN(period) || period < 1 || period > 6) return;
-    const subject = (r.ITRT_CNTNT || '').replace(/\*/g, '').trim();
-    const isSpecialist = subject.includes('영어') || subject.includes('체육') || subject.includes('음악');
-    weekly[dayIdx][period - 1] = {
-      period,
-      startTime: ELEMENTARY_PERIOD_TIMES[period].start,
-      endTime: ELEMENTARY_PERIOD_TIMES[period].end,
-      subject,
-      isSpecialist,
-      note: 'NEIS 실시간 시간표',
-    };
+  dayResults.forEach(({ offset, rows }) => {
+    rows.forEach((r) => {
+      const period = parseInt(r.PERIO, 10);
+      if (Number.isNaN(period) || period < 1 || period > 6) return;
+      const subject = (r.ITRT_CNTNT || '').replace(/\*/g, '').trim();
+      const isSpecialist =
+        subject.includes('영어') || subject.includes('체육') || subject.includes('음악');
+      weekly[offset][period - 1] = {
+        period,
+        startTime: ELEMENTARY_PERIOD_TIMES[period].start,
+        endTime: ELEMENTARY_PERIOD_TIMES[period].end,
+        subject,
+        isSpecialist,
+        note: 'NEIS 실시간 시간표',
+      };
+    });
   });
+
+  return weekly;
+}
+
+/**
+ * Fetches full Mon-Fri weekly elementary timetable by querying each weekday (Mon~Fri) in parallel
+ * so NEIS sample mode never truncates Tuesday~Friday.
+ */
+export async function fetchNeisWeekTimetable(
+  config: NeisConfig,
+  grade: string,
+  classNm: string,
+  schoolYear?: string,
+  semester?: '1' | '2'
+): Promise<Record<0 | 1 | 2 | 3 | 4, TimetablePeriod[]> | null> {
+  const now = new Date();
+  const targetYear = parseInt(schoolYear || String(now.getFullYear()), 10) || now.getFullYear();
+
+  const refDate = new Date(now);
+  refDate.setFullYear(targetYear);
+  const diffToMon = refDate.getDay() === 0 ? -6 : 1 - refDate.getDay();
+  const mon = new Date(refDate);
+  mon.setDate(refDate.getDate() + diffToMon);
+
+  let weekly = await fetchWeekTimetableForBaseDate(
+    mon,
+    config,
+    grade,
+    classNm,
+    String(targetYear),
+    semester
+  );
+
+  // If the current week has no NEIS timetable registered (e.g. 2026 not uploaded yet or vacation), try corresponding week in 2025
+  if (!weekly && targetYear >= 2026) {
+    const fallbackDate = new Date(now);
+    fallbackDate.setFullYear(2025);
+    const fbDiff = fallbackDate.getDay() === 0 ? -6 : 1 - fallbackDate.getDay();
+    const fbMon = new Date(fallbackDate);
+    fbMon.setDate(fallbackDate.getDate() + fbDiff);
+    weekly = await fetchWeekTimetableForBaseDate(
+      fbMon,
+      config,
+      grade,
+      classNm,
+      '2025',
+      semester
+    );
+  }
 
   return weekly;
 }
@@ -545,7 +704,7 @@ export async function fetchNeisWeekSchedule(config: NeisConfig): Promise<Calenda
   const mon = new Date(now);
   mon.setDate(now.getDate() + diffToMon);
   const sun = new Date(mon);
-  sun.setDate(mon.getDate() + 13); // 2-week window for D-Day visibility
+  sun.setDate(mon.getDate() + 13);
 
   const fmt = (d: Date) =>
     `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
@@ -559,8 +718,8 @@ export async function fetchNeisWeekSchedule(config: NeisConfig): Promise<Calenda
     AA_FROM_YMD: fmt(mon),
     AA_TO_YMD: fmt(sun),
   });
-  if (REGISTERED_NEIS_API_KEY) {
-    params.set('KEY', REGISTERED_NEIS_API_KEY);
+  if (REGISTERED_NEIS_API_KEY.trim()) {
+    params.set('KEY', REGISTERED_NEIS_API_KEY.trim());
   }
 
   const res = await fetch(`https://open.neis.go.kr/hub/SchoolSchedule?${params.toString()}`);

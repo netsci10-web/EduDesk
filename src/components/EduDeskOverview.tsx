@@ -22,13 +22,16 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_ADMIN_TAB_WIDGETS,
+  DEFAULT_CLOCK_PREFERENCES,
   DEFAULT_HOMEROOM_TAB_WIDGETS,
 } from '../data/initialData';
+import { ClockCard } from './ClockCard';
 import type { EduDeskNavTab } from './EduDeskSidebar';
 import { PortalIcon } from './QuickPortalsCard';
 import type {
   AdminTask,
   CalendarEvent,
+  ClockPreferences,
   DailyScheduleItem,
   DashboardRole,
   DashboardVisibility,
@@ -81,6 +84,8 @@ interface EduDeskOverviewProps {
   onOpenTool?: (tool: MiniToolType) => void;
   onToggleClockOnly?: () => void;
   onOpenWidgetManager?: () => void;
+  clockPrefs?: ClockPreferences;
+  onUpdateClockPrefs?: (patch: Partial<ClockPreferences>) => void;
 }
 
 const WEEKDAY_LABELS: Array<{ idx: WeekdayIndex; label: string }> = [
@@ -145,6 +150,8 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
   onOpenTool,
   onToggleClockOnly,
   onOpenWidgetManager,
+  clockPrefs = DEFAULT_CLOCK_PREFERENCES,
+  onUpdateClockPrefs,
 }) => {
   const [selectedWeekday, setSelectedWeekday] = useState<WeekdayIndex>(todayWeekday);
   const [newTodoTitle, setNewTodoTitle] = useState('');
@@ -895,46 +902,15 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
           </section>
         );
 
-      case 'clock': {
-        const timeStr = now.toLocaleTimeString('ko-KR', {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-          hour12: false,
-        });
+      case 'clock':
         return (
-          <section className="h-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/85 dark:border-slate-800 shadow-[0_2px_8px_rgba(15,23,42,0.04)] p-5 flex flex-col justify-between min-h-[168px]">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                <h2 className="text-[15px] font-bold text-slate-900 dark:text-slate-100">
-                  교실 시계
-                </h2>
-              </div>
-              {onToggleClockOnly && (
-                <button
-                  type="button"
-                  onClick={onToggleClockOnly}
-                  className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  시계만 보기
-                </button>
-              )}
-            </div>
-            <div className="my-3 py-3 px-4 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-100 dark:border-slate-800 text-center">
-              <div className="text-2xl font-bold font-mono tabular-nums tracking-tight text-slate-900 dark:text-slate-100">
-                {timeStr}
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-                {shortKoreanDate}
-              </div>
-            </div>
-            <div className="text-[11px] text-slate-400 dark:text-slate-500 text-right">
-              학급 시간표 탭에서 테마 변경 가능
-            </div>
-          </section>
+          <ClockCard
+            now={now}
+            prefs={clockPrefs}
+            onUpdatePrefs={(patch) => onUpdateClockPrefs?.(patch)}
+            onToggleClockOnly={onToggleClockOnly}
+          />
         );
-      }
 
       case 'dailySchedule': {
         const slots = dailySchedule.filter((s) => s.kind === 'slot').slice(0, 4);

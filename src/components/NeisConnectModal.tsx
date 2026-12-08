@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, RefreshCw, Search, X } from 'lucide-react';
 import { EMPTY_MEAL } from '../data/initialData';
 import {
+  fetchNeisClassStructure,
   fetchNeisTodayMeal,
   fetchNeisWeekMeals,
   fetchNeisWeekTimetable,
@@ -24,7 +25,10 @@ interface NeisConnectModalProps {
   grade: string;
   classNm: string;
   teacherType: TeacherAssignmentType;
+  schoolYear?: string;
+  semester?: '1' | '2';
   onSaveConfig: (cfg: NeisConfig) => void;
+  onUpdateGradeClass?: (grade: string, classNm: string) => void;
   onMealLoaded: (meal: MealInfo) => void;
   onWeeklyMealsLoaded: (weekMeals: WeeklyMealDay[]) => void;
   onWeeklyTimetableLoaded: (weekly: WeeklyTimetable) => void;
@@ -32,6 +36,7 @@ interface NeisConnectModalProps {
 
 const OFFICE_OPTIONS = [
   { code: 'ALL', name: '전국 교육청' },
+  { code: 'S10', name: '경상남도교육청' },
   { code: 'B10', name: '서울특별시교육청' },
   { code: 'J10', name: '경기도교육청' },
   { code: 'C10', name: '부산광역시교육청' },
@@ -47,7 +52,6 @@ const OFFICE_OPTIONS = [
   { code: 'P10', name: '전북특별자치도교육청' },
   { code: 'Q10', name: '전라남도교육청' },
   { code: 'R10', name: '경상북도교육청' },
-  { code: 'S10', name: '경상남도교육청' },
   { code: 'T10', name: '제주특별자치도교육청' },
 ];
 
@@ -58,12 +62,20 @@ export const NeisConnectModal: React.FC<NeisConnectModalProps> = ({
   grade,
   classNm,
   teacherType,
+  schoolYear = '2026',
+  semester = '1',
   onSaveConfig,
+  onUpdateGradeClass,
   onMealLoaded,
   onWeeklyMealsLoaded,
   onWeeklyTimetableLoaded,
 }) => {
   const [form, setForm] = useState<NeisConfig>(config);
+  const [draftGrade, setDraftGrade] = useState<string>(grade || '1');
+  const [draftClassNm, setDraftClassNm] = useState<string>(classNm || '1');
+  const [gradeClassMap, setGradeClassMap] = useState<Record<string, string[]>>({});
+  const [loadingClasses, setLoadingClasses] = useState(false);
+
   const [searchOffice, setSearchOffice] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<NeisSchoolSearchResult[]>([]);
@@ -71,6 +83,48 @@ export const NeisConnectModal: React.FC<NeisConnectModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setForm(config);
+      setDraftGrade(grade || '1');
+      setDraftClassNm(classNm || '1');
+      setStatusMsg(null);
+      setErrorMsg(null);
+    }
+  }, [open, config, grade, classNm]);
+
+  useEffect(() => {
+    if (!open || !form.officeCode || !form.schoolCode) return;
+    let active = true;
+    setLoadingClasses(true);
+    fetchNeisClassStructure(form.officeCode, form.schoolCode, schoolYear)
+      .then((map) => {
+        if (!active) return;
+        setGradeClassMap(map);
+        const classes = map[draftGrade];
+        if (classes && classes.length > 0 && !classes.includes(draftClassNm)) {
+          setDraftClassNm(classes[0]);
+        }
+      })
+      .catch(() => {
+        if (active) setGradeClassMap({});
+      })
+      .finally(() => {
+        if (active) setLoadingClasses(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, form.officeCode, form.schoolCode, schoolYear, draftGrade, draftClassNm]);
+
+  const availableGrades = useMemo(() => ['1', '2', '3', '4', '5', '6'], []);
+
+  const availableClasses = useMemo(() => {
+    const list = gradeClassMap[draftGrade];
+    if (list && list.length > 0) return list;
+    return Array.from({ length: 12 }, (_, i) => String(i + 1));
+  }, [gradeClassMap, draftGrade]);
 
   if (!open) return null;
 
@@ -98,6 +152,8 @@ export const NeisConnectModal: React.FC<NeisConnectModalProps> = ({
       officeCode: s.officeCode,
       schoolCode: s.schoolCode,
       schoolName: s.schoolName,
+      address: s.address,
+      phone: s.phone,
     });
     setSearchResults([]);
     setStatusMsg(`${s.schoolName} (${s.officeName}) 선택됨`);
@@ -109,6 +165,7 @@ export const NeisConnectModal: React.FC<NeisConnectModalProps> = ({
     setLoading(true);
     try {
       onSaveConfig(form);
+      onUpdateGradeClass?.(draftGrade, draftClassNm);
       const [liveMeal, liveWeekMeals] = await Promise.all([
         fetchNeisTodayMeal(form),
         fetchNeisWeekMeals(form),
@@ -122,7 +179,13 @@ export const NeisConnectModal: React.FC<NeisConnectModalProps> = ({
 
       let ttLoaded = false;
       if (teacherType === 'homeroom') {
-        const liveWeekly = await fetchNeisWeekTimetable(form, grade, classNm);
+        const liveWeekly = await fetchNeisWeekTimetable(
+          form,
+          draftGrade,
+          draftClassNm,
+          schoolYear,
+          semester
+        );
         if (liveWeekly) {
           onWeeklyTimetableLoaded(liveWeekly);
           ttLoaded = true;
@@ -148,11 +211,11 @@ export const NeisConnectModal: React.FC<NeisConnectModalProps> = ({
         <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              NEIS 학교 연동 (급식 · 시간표)
+              NEIS 학교 · 학년 · 반 연동 (급식 · 시간표)
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {hasRegisteredNeisKey()
-                ? 'NEIS 인증키 사전 등록됨 · 별도 키 입력 없이 학교명만 검색하세요'
+                ? '초등학교명 검색 후 학년·반을 선택하면 실제 시간표와 급식을 바로 불러옵니다'
                 : '학교명으로 초등학교를 검색해 급식과 시간표를 연동합니다'}
             </p>
           </div>
@@ -186,7 +249,7 @@ export const NeisConnectModal: React.FC<NeisConnectModalProps> = ({
               <input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="예: 한빛초, 가락초, 서울교대부설"
+                placeholder="예: 창원초, 용호초, 가고파초, 가락초"
                 className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
               <button
@@ -208,7 +271,7 @@ export const NeisConnectModal: React.FC<NeisConnectModalProps> = ({
                   key={`${s.officeCode}-${s.schoolCode}`}
                   type="button"
                   onClick={() => selectSchool(s)}
-                  className="w-full px-3 py-2 text-left hover:bg-teal-50/70 dark:hover:bg-teal-950/40 flex items-center justify-between gap-2"
+                  className="w-full px-3 py-2 text-left hover:bg-blue-50/70 dark:hover:bg-blue-950/40 flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0">
                     <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -226,14 +289,60 @@ export const NeisConnectModal: React.FC<NeisConnectModalProps> = ({
             </div>
           )}
 
-          {/* 현재 선택된 학교 코드 확인 */}
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-2">
+          {/* 현재 선택된 학교 및 학년·반 선택 */}
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-medium text-slate-700 dark:text-slate-300">선택된 학교</span>
-              <span className="font-semibold text-teal-700 dark:text-teal-400">
+              <span className="font-semibold text-blue-600 dark:text-blue-400">
                 {form.schoolName}
               </span>
             </div>
+
+            {teacherType === 'homeroom' && (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    학년 {loadingClasses ? '(학급 조회 중…)' : ''}
+                  </label>
+                  <select
+                    value={draftGrade}
+                    onChange={(e) => {
+                      const nextGrade = e.target.value;
+                      setDraftGrade(nextGrade);
+                      const nextClasses = gradeClassMap[nextGrade];
+                      if (nextClasses && nextClasses.length > 0 && !nextClasses.includes(draftClassNm)) {
+                        setDraftClassNm(nextClasses[0]);
+                      }
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium"
+                  >
+                    {availableGrades.map((g) => (
+                      <option key={g} value={g}>
+                        {g}학년
+                        {gradeClassMap[g]?.length ? ` (${gradeClassMap[g].length}학급)` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    반 {gradeClassMap[draftGrade]?.length ? `(1~${gradeClassMap[draftGrade].length}반)` : ''}
+                  </label>
+                  <select
+                    value={draftClassNm}
+                    onChange={(e) => setDraftClassNm(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium"
+                  >
+                    {availableClasses.map((c) => (
+                      <option key={c} value={c}>
+                        {c}반
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
@@ -258,7 +367,7 @@ export const NeisConnectModal: React.FC<NeisConnectModalProps> = ({
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400">
               {teacherType === 'homeroom'
-                ? `연동 대상: ${grade}학년 ${classNm}반 시간표 및 오늘의 급식 (대시보드 설정에서 학반 변경 가능)`
+                ? `연동 대상: ${form.schoolName} ${draftGrade}학년 ${draftClassNm}반 시간표 및 오늘의 급식`
                 : '전담교사 모드: 오늘의 학교 급식 식단을 불러옵니다.'}
             </div>
           </div>
@@ -300,7 +409,7 @@ export const NeisConnectModal: React.FC<NeisConnectModalProps> = ({
                 type="button"
                 disabled={loading}
                 onClick={handleSyncNeis}
-                className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold rounded-lg bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                 {loading ? '연동 중…' : '급식 · 시간표 불러오기'}

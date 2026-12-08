@@ -1372,15 +1372,20 @@ function DashboardShell() {
   }, [activeRegion.name]);
 
   const roleBadgeText = useMemo(() => {
+    const schoolPrefix =
+      neisConfig.schoolName && neisConfig.schoolName !== '학교를 선택하세요'
+        ? `${neisConfig.schoolName} · `
+        : '';
     if (settings.role === 'admin') {
       return adminSessionUnlocked && adminPasscodeInitialized
-        ? '교무·관리자'
-        : '교무·관리자 (잠금)';
+        ? `${schoolPrefix}교무·관리자`
+        : `${schoolPrefix}교무·관리자 (잠금)`;
     }
     return settings.teacherType === 'specialist'
-      ? `${settings.specialistSubject} 전담`
-      : `${settings.grade}학년 ${settings.classNm}반 담임`;
+      ? `${schoolPrefix}${settings.specialistSubject} 전담`
+      : `${schoolPrefix}${settings.grade}학년 ${settings.classNm}반 담임`;
   }, [
+    neisConfig.schoolName,
     settings.role,
     settings.teacherType,
     settings.specialistSubject,
@@ -1524,24 +1529,116 @@ function DashboardShell() {
   const focusHomeroomWidgets = useMemo<HomeroomWidgetId[] | undefined>(() => {
     if (activeNavTab === 'neis') return undefined;
     if (activeNavTab === 'dashboard') {
-      if (!customBoardView || layoutEditMode) return undefined;
       const configured =
         tabWidgetConfig.homeroom.dashboard ?? DEFAULT_HOMEROOM_TAB_WIDGETS.dashboard;
       return configured.filter((id) => visibleWidgets[id]);
     }
     return tabWidgetConfig.homeroom[activeNavTab] ?? DEFAULT_HOMEROOM_TAB_WIDGETS[activeNavTab] ?? [];
-  }, [activeNavTab, customBoardView, layoutEditMode, tabWidgetConfig.homeroom, visibleWidgets]);
+  }, [activeNavTab, tabWidgetConfig.homeroom, visibleWidgets]);
 
   const focusAdminWidgets = useMemo<AdminWidgetId[] | undefined>(() => {
     if (activeNavTab === 'neis') return undefined;
     if (activeNavTab === 'dashboard') {
-      if (!customBoardView || layoutEditMode) return undefined;
       const configured =
         tabWidgetConfig.admin.dashboard ?? DEFAULT_ADMIN_TAB_WIDGETS.dashboard;
       return configured.filter((id) => visibleWidgets[id]);
     }
     return tabWidgetConfig.admin[activeNavTab] ?? DEFAULT_ADMIN_TAB_WIDGETS[activeNavTab] ?? [];
-  }, [activeNavTab, customBoardView, layoutEditMode, tabWidgetConfig.admin, visibleWidgets]);
+  }, [activeNavTab, tabWidgetConfig.admin, visibleWidgets]);
+
+  const handleChangeHomeroomTabLayoutColumns = useCallback(
+    (nextCols: HomeroomWidgetId[][]) => {
+      const maxLen = Math.max(0, ...nextCols.map((c) => c.length));
+      const interleaved: HomeroomWidgetId[] = [];
+      for (let r = 0; r < maxLen; r++) {
+        for (let c = 0; c < nextCols.length; c++) {
+          const item = nextCols[c]?.[r];
+          if (item && !interleaved.includes(item)) {
+            interleaved.push(item);
+          }
+        }
+      }
+      updateSettings({
+        tabWidgetConfig: {
+          ...tabWidgetConfig,
+          homeroom: {
+            ...tabWidgetConfig.homeroom,
+            [activeNavTab]: interleaved,
+          },
+        },
+      });
+      if (activeNavTab === 'dashboard') {
+        setHomeroomLayout(nextCols);
+      }
+    },
+    [activeNavTab, setHomeroomLayout, tabWidgetConfig, updateSettings]
+  );
+
+  const handleResetHomeroomTabLayout = useCallback(() => {
+    const defList = DEFAULT_HOMEROOM_TAB_WIDGETS[activeNavTab] ?? [];
+    updateSettings({
+      tabWidgetConfig: {
+        ...tabWidgetConfig,
+        homeroom: {
+          ...tabWidgetConfig.homeroom,
+          [activeNavTab]: [...defList],
+        },
+      },
+    });
+    if (activeNavTab === 'dashboard') {
+      setHomeroomColCount(3);
+      setHomeroomLayout(DEFAULT_HOMEROOM_LAYOUT);
+    }
+    setShortcutToast(`[${currentTabTitle}] 기본 위젯 배치로 복원되었습니다.`);
+  }, [activeNavTab, currentTabTitle, setHomeroomColCount, setHomeroomLayout, tabWidgetConfig, updateSettings]);
+
+  const handleChangeAdminTabLayoutColumns = useCallback(
+    (nextCols: AdminWidgetId[][]) => {
+      const topRow = nextCols[0] ?? [];
+      const bottomCols = nextCols.slice(1);
+      const maxLen = Math.max(0, ...bottomCols.map((c) => c.length));
+      const interleaved: AdminWidgetId[] = [...topRow];
+      for (let r = 0; r < maxLen; r++) {
+        for (let c = 0; c < bottomCols.length; c++) {
+          const item = bottomCols[c]?.[r];
+          if (item && !interleaved.includes(item)) {
+            interleaved.push(item);
+          }
+        }
+      }
+      updateSettings({
+        tabWidgetConfig: {
+          ...tabWidgetConfig,
+          admin: {
+            ...tabWidgetConfig.admin,
+            [activeNavTab]: interleaved,
+          },
+        },
+      });
+      if (activeNavTab === 'dashboard') {
+        setAdminLayout(nextCols);
+      }
+    },
+    [activeNavTab, setAdminLayout, tabWidgetConfig, updateSettings]
+  );
+
+  const handleResetAdminTabLayout = useCallback(() => {
+    const defList = DEFAULT_ADMIN_TAB_WIDGETS[activeNavTab] ?? [];
+    updateSettings({
+      tabWidgetConfig: {
+        ...tabWidgetConfig,
+        admin: {
+          ...tabWidgetConfig.admin,
+          [activeNavTab]: [...defList],
+        },
+      },
+    });
+    if (activeNavTab === 'dashboard') {
+      setAdminColCount(3);
+      setAdminLayout(DEFAULT_ADMIN_LAYOUT);
+    }
+    setShortcutToast(`[${currentTabTitle}] 기본 위젯 배치로 복원되었습니다.`);
+  }, [activeNavTab, currentTabTitle, setAdminColCount, setAdminLayout, tabWidgetConfig, updateSettings]);
 
   // When running as real Windows Electron app and collapsed: render ONLY the 40x168 monitor-edge tab anchored to dockSide
   if (isElectron && !widgetExpanded) {
@@ -2169,31 +2266,6 @@ function DashboardShell() {
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !layoutEditMode;
-                    setLayoutEditMode(next);
-                    if (next) {
-                      setActiveNavTab('dashboard');
-                      setCustomBoardView(true);
-                    }
-                  }}
-                  title={layoutEditMode ? '위젯 배치 편집 완료' : '위젯 자유 배치 편집'}
-                  aria-label={layoutEditMode ? '배치 편집 완료' : '배치 편집'}
-                  className={`p-1.5 rounded-lg border shrink-0 transition-colors ${
-                    layoutEditMode
-                      ? 'border-blue-600 bg-blue-600 text-white'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {layoutEditMode ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Edit3 className="w-3.5 h-3.5" />
-                  )}
-                </button>
-
                 {isElectron && (
                   <>
                     <button
@@ -2398,34 +2470,55 @@ function DashboardShell() {
                       </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setShowWidgetManager(true)}
-                      title="탭별 위젯 구성 및 대시보드 표시 설정"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium transition-colors whitespace-nowrap"
-                    >
-                      <LayoutGrid className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                      <span className="hidden sm:inline">위젯 · 탭 설정</span>
-                    </button>
+                    {activeNavTab !== 'neis' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setLayoutEditMode((v) => !v)}
+                          title={
+                            layoutEditMode
+                              ? `${currentTabTitle} 위젯 배치 편집 완료`
+                              : `${currentTabTitle} 메뉴 위젯 배치 편집`
+                          }
+                          aria-label={layoutEditMode ? '위젯 배치 편집 완료' : '위젯 배치 편집'}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
+                            layoutEditMode
+                              ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
+                              : 'border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {layoutEditMode ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Edit3 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                          )}
+                          <span>{layoutEditMode ? '배치 편집 완료' : '위젯 배치 편집'}</span>
+                        </button>
 
-                    {activeNavTab === 'dashboard' && (
+                        <button
+                          type="button"
+                          onClick={() => setShowWidgetManager(true)}
+                          title={`${currentTabTitle} 탭에 넣을 위젯 추가·선택`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium transition-colors whitespace-nowrap"
+                        >
+                          <LayoutGrid className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                          <span className="hidden sm:inline">이 탭 위젯 선택</span>
+                        </button>
+                      </>
+                    )}
+
+                    {activeNavTab === 'dashboard' && !layoutEditMode && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setCustomBoardView((v) => !v);
-                          if (customBoardView) setLayoutEditMode(false);
-                        }}
+                        onClick={() => setCustomBoardView((v) => !v)}
                         title={customBoardView ? '요약 대시보드 보기로 전환' : '상세 보드 보기'}
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap ${
-                          customBoardView || layoutEditMode
+                          customBoardView
                             ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                             : 'border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                         }`}
                       >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">
-                          {customBoardView || layoutEditMode ? '요약 보기' : '상세 보드'}
-                        </span>
+                        <span>{customBoardView ? '요약 보기' : '상세 보드'}</span>
                       </button>
                     )}
                   </div>
@@ -2543,6 +2636,8 @@ function DashboardShell() {
                     onOpenWidgetManager={() => setShowWidgetManager(true)}
                     onOpenTool={(tool) => setActiveTool(tool)}
                     onToggleClockOnly={toggleClockOnlyMode}
+                    clockPrefs={clockPrefs}
+                    onUpdateClockPrefs={updateClockPrefs}
                   />
                 ) : settings.role === 'homeroom' ? (
                   <HomeroomDashboard
@@ -2615,11 +2710,8 @@ function DashboardShell() {
                     columnCount={homeroomColCount}
                     layoutEditMode={layoutEditMode}
                     onChangeColumnCount={handleChangeHomeroomColCount}
-                    onChangeLayoutColumns={setHomeroomLayout}
-                    onResetLayout={() => {
-                      setHomeroomColCount(3);
-                      setHomeroomLayout(DEFAULT_HOMEROOM_LAYOUT);
-                    }}
+                    onChangeLayoutColumns={handleChangeHomeroomTabLayoutColumns}
+                    onResetLayout={handleResetHomeroomTabLayout}
                     onExitLayoutEditMode={() => setLayoutEditMode(false)}
                     focusWidgetIds={focusHomeroomWidgets}
                   />
@@ -2686,11 +2778,8 @@ function DashboardShell() {
                     columnCount={adminColCount}
                     layoutEditMode={layoutEditMode}
                     onChangeColumnCount={handleChangeAdminColCount}
-                    onChangeLayoutColumns={setAdminLayout}
-                    onResetLayout={() => {
-                      setAdminColCount(3);
-                      setAdminLayout(DEFAULT_ADMIN_LAYOUT);
-                    }}
+                    onChangeLayoutColumns={handleChangeAdminTabLayoutColumns}
+                    onResetLayout={handleResetAdminTabLayout}
                     onExitLayoutEditMode={() => setLayoutEditMode(false)}
                     focusWidgetIds={focusAdminWidgets}
                   />
@@ -2872,7 +2961,12 @@ function DashboardShell() {
         grade={settings.grade}
         classNm={settings.classNm}
         teacherType={settings.teacherType}
+        schoolYear={settings.schoolYear}
+        semester={settings.semester}
         onSaveConfig={setNeisConfig}
+        onUpdateGradeClass={(nextGrade, nextClassNm) =>
+          updateSettings({ grade: nextGrade, classNm: nextClassNm })
+        }
         onMealLoaded={setMeal}
         onWeeklyMealsLoaded={setWeeklyMeals}
         onWeeklyTimetableLoaded={(weekly) => {
