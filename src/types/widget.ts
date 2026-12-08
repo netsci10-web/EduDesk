@@ -282,6 +282,26 @@ export type AdminWidgetId =
   | 'adminDocs'
   | 'adminOps';
 
+export type BuiltInNavTabId =
+  | 'dashboard'
+  | 'calendar'
+  | 'attendance'
+  | 'tasks'
+  | 'timetable'
+  | 'neis'
+  | 'meals';
+
+export interface CustomNavTab {
+  id: string;
+  label: string;
+}
+
+export interface TabWidgetConfig {
+  homeroom: Record<string, HomeroomWidgetId[]>;
+  admin: Record<string, AdminWidgetId[]>;
+  customTabs: CustomNavTab[];
+}
+
 export interface WidgetSettings {
   role: DashboardRole;
   teacherType: TeacherAssignmentType;
@@ -306,4 +326,7 @@ export interface WidgetSettings {
   neisSynced: boolean;
   neisSyncedAt?: string;
   visibleWidgets: DashboardVisibility;
+  windowWidth?: number;
+  windowHeightRatio?: number;
+  tabWidgetConfig?: TabWidgetConfig;
 }

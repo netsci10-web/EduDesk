@@ -13,6 +13,7 @@ import type {
   StaffLeaveRecord,
   Student,
   StudentNote,
+  TabWidgetConfig,
   TimetablePeriod,
   VisitorSchedule,
   WeeklyTimetable,
@@ -125,6 +126,52 @@ export const DEFAULT_DASHBOARD_VISIBILITY: DashboardVisibility = {
   adminOps: true,
 };
 
+export const DEFAULT_HOMEROOM_TAB_WIDGETS: Record<string, HomeroomWidgetId[]> = {
+  dashboard: [
+    'schedule',
+    'attendanceNotes',
+    'tasks',
+    'timetable',
+    'meal',
+    'board',
+    'portals',
+    'clock',
+    'dailySchedule',
+    'miniTools',
+    'weeklyMeal',
+  ],
+  calendar: ['schedule', 'dailySchedule', 'clock'],
+  attendance: ['attendanceNotes', 'miniTools'],
+  tasks: ['tasks', 'board'],
+  timetable: ['timetable', 'dailySchedule', 'miniTools', 'clock'],
+  meals: ['meal', 'weeklyMeal'],
+};
+
+export const DEFAULT_ADMIN_TAB_WIDGETS: Record<string, AdminWidgetId[]> = {
+  dashboard: [
+    'adminKpi',
+    'adminSchedule',
+    'adminStaff',
+    'adminDocs',
+    'dailySchedule',
+    'weeklyMeal',
+    'board',
+    'adminOps',
+    'clock',
+  ],
+  calendar: ['adminSchedule', 'dailySchedule', 'clock'],
+  attendance: ['adminStaff', 'adminSchedule'],
+  tasks: ['adminDocs', 'board', 'adminOps'],
+  timetable: ['dailySchedule', 'clock'],
+  meals: ['weeklyMeal'],
+};
+
+export const DEFAULT_TAB_WIDGET_CONFIG: TabWidgetConfig = {
+  homeroom: DEFAULT_HOMEROOM_TAB_WIDGETS,
+  admin: DEFAULT_ADMIN_TAB_WIDGETS,
+  customTabs: [],
+};
+
 export const DEFAULT_CLOCK_PREFERENCES: ClockPreferences = {
   mode: 'analog',
   analogTheme: 'classroom-wood',
@@ -156,6 +203,9 @@ export const DEFAULT_SETTINGS: WidgetSettings = {
   simulatedPeriod: 2,
   neisSynced: false,
   visibleWidgets: DEFAULT_DASHBOARD_VISIBILITY,
+  windowWidth: 1360,
+  windowHeightRatio: 0.98,
+  tabWidgetConfig: DEFAULT_TAB_WIDGET_CONFIG,
 };
 
 export const PERIOD_SLOT_TIMES: Record<number, { start: string; end: string }> = {

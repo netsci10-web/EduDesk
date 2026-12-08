@@ -1,24 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
   Check,
   ChevronLeft,
   ChevronRight,
-  Cloud,
-  CloudSun,
   Download,
   Edit3,
+  LayoutGrid,
   Lock,
-  LogIn,
   Maximize2,
+  Menu,
   Minus,
   PanelLeft,
   PanelRight,
   Pin,
   PinOff,
   RefreshCw,
-  SlidersHorizontal,
+  Scaling,
+  Search,
+  Sun,
   Timer,
-  Unlock,
+  User,
   X,
 } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard';
@@ -30,10 +32,14 @@ import {
   redistributeLayoutColumns,
   type DashboardColumnCount,
 } from './components/DashboardLayoutBoard';
+import { EduDeskOverview } from './components/EduDeskOverview';
+import { EduDeskSidebar, type EduDeskNavTab } from './components/EduDeskSidebar';
 import { HomeroomDashboard } from './components/HomeroomDashboard';
 import { NeisConnectModal } from './components/NeisConnectModal';
+import { NeisIntegrationHub } from './components/NeisIntegrationHub';
 import { TauriBlueprintModal } from './components/TauriBlueprintModal';
 import { WidgetSettingsPanel } from './components/WidgetSettingsPanel';
+import { WidgetTabManagerModal } from './components/WidgetTabManagerModal';
 import { useFirebaseAuth } from './contexts/FirebaseContext';
 import { getAdminPasscodeStatus } from './services/adminAuth';
 import {
@@ -67,12 +73,15 @@ import {
 import {
   buildSpecialistWeeklyTimetable,
   DEFAULT_ADMIN_LAYOUT,
+  DEFAULT_ADMIN_TAB_WIDGETS,
   DEFAULT_CLOCK_PREFERENCES,
   DEFAULT_DAILY_SCHEDULE,
   DEFAULT_DAILY_SCHEDULE_NOTES,
   DEFAULT_DASHBOARD_VISIBILITY,
   DEFAULT_HOMEROOM_LAYOUT,
+  DEFAULT_HOMEROOM_TAB_WIDGETS,
   DEFAULT_SETTINGS,
+  DEFAULT_TAB_WIDGET_CONFIG,
   EMPTY_MEAL,
   INITIAL_ADMIN_TASKS,
   INITIAL_CALENDAR_EVENTS,
@@ -145,9 +154,9 @@ function usePersistentState<T>(key: string, initialValue: T): [T, React.Dispatch
   return [state, setState];
 }
 
-function formatKoreanDate(d: Date): string {
+function formatFullKoreanDate(d: Date): string {
   const days = ['일', '월', '화', '수', '목', '금', '토'];
-  return `${d.getMonth() + 1}월 ${d.getDate()}일 (${days[d.getDay()]})`;
+  return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${days[d.getDay()]})`;
 }
 
 function parseHHMMToSec(hhmm?: string): number | null {
@@ -279,6 +288,8 @@ function DashboardShell() {
   const slideTimerRef = useRef<number | null>(null);
   const [revealedEdge, setRevealedEdge] = useState<'left' | 'right' | null>(null);
   const [showWindowControls, setShowWindowControls] = useState(false);
+  const [showWidgetManager, setShowWidgetManager] = useState(false);
+  const [showWindowSizeMenu, setShowWindowSizeMenu] = useState(false);
   const [showTrayMenu, setShowTrayMenu] = useState(false);
   const [showBlueprintModal, setShowBlueprintModal] = useState(false);
   const [showNeisModal, setShowNeisModal] = useState(false);
@@ -326,9 +337,18 @@ function DashboardShell() {
   const [weather, setWeather] = useState<WeatherAirInfo | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(true);
   const [shortcutToast, setShortcutToast] = useState<string | null>(null);
+  const [activeNavTab, setActiveNavTab] = useState<EduDeskNavTab>('dashboard');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [customBoardView, setCustomBoardView] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [showWeatherMenu, setShowWeatherMenu] = useState(false);
 
   const controlsRef = useRef<HTMLDivElement | null>(null);
+  const windowSizeRef = useRef<HTMLDivElement | null>(null);
   const trayRef = useRef<HTMLDivElement | null>(null);
+  const notifRef = useRef<HTMLDivElement | null>(null);
+  const weatherRef = useRef<HTMLDivElement | null>(null);
 
   // 1. Live 1-second real system clock
   useEffect(() => {
@@ -356,6 +376,9 @@ function DashboardShell() {
   const activeColumnCount = settings.role === 'homeroom' ? homeroomColCount : adminColCount;
   const tabDisplayMode = settings.tabDisplayMode ?? 'hover';
 
+  const windowWidth = settings.windowWidth ?? 1360;
+  const windowHeightRatio = settings.windowHeightRatio ?? 0.98;
+
   useEffect(() => {
     if (!isElectron) return;
     document.documentElement.classList.add('electron-shell');
@@ -370,6 +393,8 @@ function DashboardShell() {
       side: settings.dockSide,
       tabDisplayMode,
       columnCount: activeColumnCount,
+      windowWidth,
+      windowHeightRatio,
       alwaysOnTop: settings.alwaysOnTop,
       opacity: settings.opacity,
     });
@@ -380,6 +405,8 @@ function DashboardShell() {
     settings.dockSide,
     tabDisplayMode,
     activeColumnCount,
+    windowWidth,
+    windowHeightRatio,
     settings.alwaysOnTop,
     settings.opacity,
   ]);
@@ -406,6 +433,8 @@ function DashboardShell() {
         side: settings.dockSide,
         tabDisplayMode,
         columnCount: activeColumnCount,
+        windowWidth,
+        windowHeightRatio,
         alwaysOnTop: settings.alwaysOnTop,
         opacity: settings.opacity,
       });
@@ -423,6 +452,8 @@ function DashboardShell() {
     settings.dockSide,
     tabDisplayMode,
     activeColumnCount,
+    windowWidth,
+    windowHeightRatio,
     settings.alwaysOnTop,
     settings.opacity,
   ]);
@@ -548,8 +579,17 @@ function DashboardShell() {
       if (controlsRef.current && !controlsRef.current.contains(e.target as Node)) {
         setShowWindowControls(false);
       }
+      if (windowSizeRef.current && !windowSizeRef.current.contains(e.target as Node)) {
+        setShowWindowSizeMenu(false);
+      }
       if (trayRef.current && !trayRef.current.contains(e.target as Node)) {
         setShowTrayMenu(false);
+      }
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setShowNotifications(false);
+      }
+      if (weatherRef.current && !weatherRef.current.contains(e.target as Node)) {
+        setShowWeatherMenu(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -1309,6 +1349,188 @@ function DashboardShell() {
     hour12: false,
   });
 
+  const activeRegion = useMemo(
+    () => KOREAN_REGIONS.find((r) => r.id === settings.regionId) ?? KOREAN_REGIONS[0],
+    [settings.regionId]
+  );
+
+  const regionShortLabel = useMemo(() => {
+    const parts = activeRegion.name.split(' ');
+    return parts[parts.length - 1] || activeRegion.name;
+  }, [activeRegion.name]);
+
+  const roleBadgeText = useMemo(() => {
+    if (settings.role === 'admin') {
+      return adminSessionUnlocked && adminPasscodeInitialized
+        ? '교무·관리자'
+        : '교무·관리자 (잠금)';
+    }
+    return settings.teacherType === 'specialist'
+      ? `${settings.specialistSubject} 전담`
+      : `${settings.grade}학년 ${settings.classNm}반 담임`;
+  }, [
+    settings.role,
+    settings.teacherType,
+    settings.specialistSubject,
+    settings.grade,
+    settings.classNm,
+    adminSessionUnlocked,
+    adminPasscodeInitialized,
+  ]);
+
+  const todayIsoDate = useMemo(() => {
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }, [now]);
+
+  const notifications = useMemo(() => {
+    const list: Array<{ id: string; title: string; meta: string; tab: EduDeskNavTab; urgent?: boolean }> = [];
+    tasks
+      .filter((t) => !t.completed && t.dueDate === todayIsoDate)
+      .forEach((t) => {
+        list.push({
+          id: `notif-task-${t.id}`,
+          title: t.title,
+          meta: `오늘 마감 · ${t.department}`,
+          tab: 'tasks',
+          urgent: true,
+        });
+      });
+
+    if (settings.role === 'homeroom' && !settings.privacyBlur) {
+      studentNotes
+        .filter((n) => !n.resolved)
+        .slice(0, 3)
+        .forEach((n) => {
+          list.push({
+            id: `notif-note-${n.id}`,
+            title: `${n.studentName} · ${n.category}`,
+            meta: n.content,
+            tab: 'attendance',
+          });
+        });
+    }
+
+    if (settings.role === 'admin' && adminSessionUnlocked) {
+      staffLeaves
+        .filter((l) => !l.substituteTeacher)
+        .slice(0, 3)
+        .forEach((l) => {
+          list.push({
+            id: `notif-sub-${l.id}`,
+            title: `${l.staffName} (${l.leaveType}) 보결 미배정`,
+            meta: l.reason,
+            tab: 'attendance',
+            urgent: true,
+          });
+        });
+    }
+
+    events
+      .filter((e) => e.date === todayIsoDate)
+      .slice(0, 2)
+      .forEach((e) => {
+        list.push({
+          id: `notif-evt-${e.id}`,
+          title: e.title,
+          meta: '오늘의 학사일정',
+          tab: 'calendar',
+        });
+      });
+
+    return list;
+  }, [
+    tasks,
+    todayIsoDate,
+    settings.role,
+    settings.privacyBlur,
+    studentNotes,
+    adminSessionUnlocked,
+    staffLeaves,
+    events,
+  ]);
+
+  const tabWidgetConfig = useMemo(() => {
+    const raw = settings.tabWidgetConfig;
+    if (!raw) return DEFAULT_TAB_WIDGET_CONFIG;
+    return {
+      homeroom: { ...DEFAULT_HOMEROOM_TAB_WIDGETS, ...raw.homeroom },
+      admin: { ...DEFAULT_ADMIN_TAB_WIDGETS, ...raw.admin },
+      customTabs: raw.customTabs ?? [],
+    };
+  }, [settings.tabWidgetConfig]);
+
+  useEffect(() => {
+    const builtIn = new Set(['dashboard', 'calendar', 'attendance', 'tasks', 'timetable', 'neis', 'meals']);
+    if (!builtIn.has(activeNavTab) && !tabWidgetConfig.customTabs.some((t) => t.id === activeNavTab)) {
+      setActiveNavTab('dashboard');
+    }
+  }, [activeNavTab, tabWidgetConfig.customTabs]);
+
+  const handleApplyWindowSize = useCallback(
+    (patch: { windowWidth?: number; windowHeightRatio?: number }) => {
+      const nextWidth = patch.windowWidth ?? windowWidth;
+      const nextRatio = patch.windowHeightRatio ?? windowHeightRatio;
+      setSettings((prev) => ({
+        ...prev,
+        windowWidth: nextWidth,
+        windowHeightRatio: nextRatio,
+      }));
+      if (isElectron) {
+        void window.electronAPI?.setWindowSize?.({
+          width: nextWidth,
+          heightRatio: nextRatio,
+        });
+      }
+    },
+    [isElectron, setSettings, windowHeightRatio, windowWidth]
+  );
+
+  const currentTabTitle = useMemo(() => {
+    switch (activeNavTab) {
+      case 'dashboard':
+        return 'Dashboard';
+      case 'calendar':
+        return '학사일정';
+      case 'attendance':
+        return '복무·출결 현황';
+      case 'tasks':
+        return '공문·업무 마감';
+      case 'timetable':
+        return '학급 시간표';
+      case 'neis':
+        return '나이스·에듀파인 연동';
+      case 'meals':
+        return '급식 식단';
+      default:
+        return tabWidgetConfig.customTabs.find((t) => t.id === activeNavTab)?.label ?? '사용자 탭';
+    }
+  }, [activeNavTab, tabWidgetConfig.customTabs]);
+
+  const focusHomeroomWidgets = useMemo<HomeroomWidgetId[] | undefined>(() => {
+    if (activeNavTab === 'neis') return undefined;
+    if (activeNavTab === 'dashboard') {
+      if (!customBoardView || layoutEditMode) return undefined;
+      const configured =
+        tabWidgetConfig.homeroom.dashboard ?? DEFAULT_HOMEROOM_TAB_WIDGETS.dashboard;
+      return configured.filter((id) => visibleWidgets[id]);
+    }
+    return tabWidgetConfig.homeroom[activeNavTab] ?? DEFAULT_HOMEROOM_TAB_WIDGETS[activeNavTab] ?? [];
+  }, [activeNavTab, customBoardView, layoutEditMode, tabWidgetConfig.homeroom, visibleWidgets]);
+
+  const focusAdminWidgets = useMemo<AdminWidgetId[] | undefined>(() => {
+    if (activeNavTab === 'neis') return undefined;
+    if (activeNavTab === 'dashboard') {
+      if (!customBoardView || layoutEditMode) return undefined;
+      const configured =
+        tabWidgetConfig.admin.dashboard ?? DEFAULT_ADMIN_TAB_WIDGETS.dashboard;
+      return configured.filter((id) => visibleWidgets[id]);
+    }
+    return tabWidgetConfig.admin[activeNavTab] ?? DEFAULT_ADMIN_TAB_WIDGETS[activeNavTab] ?? [];
+  }, [activeNavTab, customBoardView, layoutEditMode, tabWidgetConfig.admin, visibleWidgets]);
+
   // When running as real Windows Electron app and collapsed: render ONLY the 40x168 monitor-edge tab anchored to dockSide
   if (isElectron && !widgetExpanded) {
     return (
@@ -1322,10 +1544,10 @@ function DashboardShell() {
           onClick={() => void expandFromTab()}
           title={`에듀데스크 위젯 펼치기 (${settings.shortcut})`}
           aria-label="에듀데스크 위젯 펼치기"
-          className={`w-[40px] h-[168px] flex flex-col items-center justify-center gap-2 bg-teal-700 hover:bg-teal-600 text-white shadow-lg transition-colors cursor-pointer select-none ${
+          className={`w-[40px] h-[168px] flex flex-col items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white shadow-lg transition-colors cursor-pointer select-none ${
             settings.dockSide === 'left'
-              ? 'rounded-r-2xl border-y border-r border-teal-500/50'
-              : 'rounded-l-2xl border-y border-l border-teal-500/50'
+              ? 'rounded-r-2xl border-y border-r border-blue-400/50'
+              : 'rounded-l-2xl border-y border-l border-blue-400/50'
           }`}
         >
           {settings.dockSide === 'left' ? (
@@ -1364,7 +1586,7 @@ function DashboardShell() {
             className="w-full h-full object-cover"
           />
         ) : (
-          <div className="w-full h-full bg-gradient-to-br from-slate-200 via-slate-100 to-teal-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-800" />
+          <div className="w-full h-full bg-gradient-to-br from-slate-200 via-slate-100 to-blue-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-800" />
         )}
         <div className="absolute inset-0 bg-slate-900/15 dark:bg-slate-950/65" />
       </div>
@@ -1379,12 +1601,12 @@ function DashboardShell() {
               <kbd className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 font-mono text-[11px] text-slate-800 dark:text-slate-200">
                 {settings.shortcut}
               </kbd>
-              로 위젯을 열 수 있습니다.
+              로 에듀데스크를 열 수 있습니다.
             </span>
             <button
               type="button"
               onClick={() => setWidgetExpanded(true)}
-              className="px-3 py-1 rounded-lg bg-teal-700 text-white font-semibold hover:bg-teal-800 whitespace-nowrap"
+              className="px-3 py-1 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 whitespace-nowrap"
             >
               위젯 열기
             </button>
@@ -1404,8 +1626,8 @@ function DashboardShell() {
                 setWidgetExpanded(true);
                 setRevealedEdge(null);
               }}
-              aria-label="왼쪽 끝에서 에듀데스크 위젯 열기"
-              className={`group flex flex-col items-center justify-center gap-2 py-5 px-2.5 bg-teal-700 hover:bg-teal-800 text-white shadow-xl rounded-r-2xl transition-all duration-300 ease-out ${
+              aria-label="왼쪽 끝에서 에듀데스크 열기"
+              className={`group flex flex-col items-center justify-center gap-2 py-5 px-2.5 bg-blue-600 hover:bg-blue-700 text-white shadow-xl rounded-r-2xl transition-all duration-300 ease-out ${
                 (tabDisplayMode === 'always' && settings.dockSide === 'left') ||
                 revealedEdge === 'left'
                   ? 'translate-x-0 opacity-100 pointer-events-auto'
@@ -1429,8 +1651,8 @@ function DashboardShell() {
                 setWidgetExpanded(true);
                 setRevealedEdge(null);
               }}
-              aria-label="오른쪽 끝에서 에듀데스크 위젯 열기"
-              className={`group flex flex-col items-center justify-center gap-2 py-5 px-2.5 bg-teal-700 hover:bg-teal-800 text-white shadow-xl rounded-l-2xl transition-all duration-300 ease-out ${
+              aria-label="오른쪽 끝에서 에듀데스크 열기"
+              className={`group flex flex-col items-center justify-center gap-2 py-5 px-2.5 bg-blue-600 hover:bg-blue-700 text-white shadow-xl rounded-l-2xl transition-all duration-300 ease-out ${
                 (tabDisplayMode === 'always' && settings.dockSide === 'right') ||
                 revealedEdge === 'right'
                   ? 'translate-x-0 opacity-100 pointer-events-auto'
@@ -1447,8 +1669,13 @@ function DashboardShell() {
         </>
       )}
 
-      {/* MAIN WIDGET PANEL (Real monitor-edge docked window in Electron with horizontal slide; slide-in preview in web) */}
+      {/* MAIN EDUDESK SHELL (Monitor-edge docked window in Electron + crisp SaaS desk hub) */}
       <main
+        style={
+          !isElectron && !clockOnlyMode
+            ? { maxWidth: `${windowWidth}px` }
+            : undefined
+        }
         className={
           isElectron
             ? `relative z-20 flex-1 min-h-0 w-full flex flex-col p-0 transition-[transform,opacity] duration-[220ms] ease-out ${
@@ -1459,7 +1686,7 @@ function DashboardShell() {
                   : 'translate-x-full opacity-0'
               }`
             : `relative z-20 flex-1 w-full mx-auto px-3 sm:px-5 pt-3 pb-16 transition-all duration-300 ease-in-out ${
-                clockOnlyMode ? 'max-w-[340px]' : 'max-w-[1440px]'
+                clockOnlyMode ? 'max-w-[340px]' : ''
               } ${
                 widgetExpanded
                   ? 'opacity-100 translate-x-0 pointer-events-auto'
@@ -1471,7 +1698,7 @@ function DashboardShell() {
       >
         <div
           style={isElectron ? undefined : { opacity: settings.opacity }}
-          className={`flex flex-col overflow-hidden transition-colors border border-slate-300/85 dark:border-slate-700/85 shadow-2xl ${
+          className={`flex flex-col overflow-hidden transition-colors border border-slate-200/90 dark:border-slate-800 shadow-2xl ${
             isElectron
               ? `flex-1 min-h-0 ${
                   clockOnlyMode
@@ -1483,298 +1710,521 @@ function DashboardShell() {
               : 'rounded-2xl'
           } ${
             settings.vibrancyBlur
-              ? 'bg-slate-50/92 dark:bg-slate-950/90 backdrop-blur-xl'
-              : 'bg-slate-50 dark:bg-slate-950'
+              ? 'bg-[#F5F7FA]/95 dark:bg-slate-950/92 backdrop-blur-xl'
+              : 'bg-[#F5F7FA] dark:bg-slate-950'
           }`}
         >
           {!clockOnlyMode && (
-          <>
-          {/* WIDGET TOP HEADER BAR (Draggable title region in Electron + single-row controls) */}
           <header
-            className={`flex items-center justify-between gap-2 px-4 sm:px-5 py-3 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 overflow-x-auto shrink-0 ${
+            className={`h-15 px-4 sm:px-5 bg-white dark:bg-slate-900 border-b border-slate-200/90 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 ${
               isElectron ? 'electron-drag' : ''
             }`}
           >
-            {/* Left Zone: Brand Wordmark + Active Configured Profile */}
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
-                에듀데스크
-              </span>
-              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                ·
-              </span>
+            {/* Left Cluster: Mobile drawer button + Brand Emblem + Academic Year & School Subtitle */}
+            <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
-                onClick={() => setShowWindowControls(true)}
-                title="대시보드 설정에서 역할·학반·전담 과목 변경"
-                className="text-xs font-semibold text-teal-800 dark:text-teal-300 hover:underline whitespace-nowrap shrink-0"
+                onClick={() => setMobileSidebarOpen(true)}
+                aria-label="메뉴 열기"
+                className="electron-no-drag md:hidden p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
               >
-                {settings.role === 'admin'
-                  ? adminSessionUnlocked && adminPasscodeInitialized
-                    ? '교무·관리자용'
-                    : '교무·관리자용 (잠금)'
-                  : settings.teacherType === 'specialist'
-                  ? `${settings.specialistSubject} 전담 (${settings.specialistGrades})`
-                  : `${settings.grade}학년 ${settings.classNm}반 담임`}
+                <Menu className="w-4 h-4" />
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveNavTab('dashboard');
+                  setCustomBoardView(false);
+                }}
+                className="electron-no-drag flex items-center gap-2.5 text-left shrink-0 group"
+              >
+                <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    className="w-5 h-5"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="3" y="4" width="18" height="12" rx="2" />
+                    <path d="M7 9h6" />
+                    <path d="M7 12h4" />
+                    <path d="M8 20h8" />
+                    <path d="M12 16v4" />
+                  </svg>
+                </div>
+                <div className="leading-tight">
+                  <div className="text-[15px] font-bold tracking-tight text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                    에듀데스크
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    EduDesk
+                  </div>
+                </div>
+              </button>
+
+              <div className="hidden lg:flex items-center gap-2.5 pl-3 ml-1 border-l border-slate-200 dark:border-slate-800 min-w-0">
+                <span className="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-semibold whitespace-nowrap shrink-0 tabular-nums">
+                  {settings.schoolYear}학년도
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[260px]">
+                  {neisConfig.schoolName && neisConfig.schoolName !== '학교를 선택하세요'
+                    ? `${neisConfig.schoolName} · 오늘의 학사·업무 허브`
+                    : '선생님의 책상 위, 오늘의 학사·업무 허브'}
+                </span>
+              </div>
             </div>
 
-            {/* Right Zone: Privacy Lock, Layout Edit Icon, Cloud Auth, Distinct Settings, Dock Controls, Tray, Quit, Collapse */}
-            <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-              {settings.role === 'homeroom' && (
+            {/* Right Cluster: Notifications, Weather, Search, Account, Compact Window Controls */}
+            <div className="electron-no-drag flex items-center gap-2 shrink-0 ml-auto">
+              {/* Notification Bell */}
+              <div className="relative" ref={notifRef}>
                 <button
                   type="button"
-                  onClick={() => updateSettings({ privacyBlur: !settings.privacyBlur })}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap shrink-0 transition-colors ${
-                    settings.privacyBlur
-                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
+                  onClick={() => setShowNotifications((v) => !v)}
+                  title="오늘의 알림 및 마감 확인"
+                  aria-label="알림 보기"
+                  className="relative p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
                 >
-                  {settings.privacyBlur ? (
-                    <Lock className="w-3.5 h-3.5" />
-                  ) : (
-                    <Unlock className="w-3.5 h-3.5" />
+                  <Bell className="w-4 h-4" />
+                  {notifications.length > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-slate-900"
+                    />
                   )}
-                  {settings.privacyBlur ? '화면 보호 켜짐' : '화면 보호'}
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={() => setLayoutEditMode((v) => !v)}
-                title={layoutEditMode ? '대시보드 배치 편집 완료' : '대시보드 위젯 배치 편집 (드래그 이동)'}
-                aria-label={layoutEditMode ? '배치 편집 완료' : '배치 편집'}
-                className={`p-1.5 rounded-lg border shrink-0 transition-colors ${
-                  layoutEditMode
-                    ? 'border-teal-600 bg-teal-600 text-white hover:bg-teal-700 shadow-xs'
-                    : 'border-teal-200 dark:border-teal-700/80 bg-teal-50/70 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 hover:bg-teal-100/80 dark:hover:bg-teal-950/70'
-                }`}
-              >
-                {layoutEditMode ? (
-                  <Check className="w-3.5 h-3.5" />
-                ) : (
-                  <Edit3 className="w-3.5 h-3.5" />
+                {showNotifications && (
+                  <div className="absolute right-0 top-11 w-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-3 z-50">
+                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100 dark:border-slate-800">
+                      <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                        오늘의 알림 ({notifications.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowNotifications(false)}
+                        className="text-[11px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      >
+                        닫기
+                      </button>
+                    </div>
+                    {notifications.length === 0 ? (
+                      <p className="py-4 text-center text-xs text-slate-400">
+                        오늘 확인해야 할 긴급 알림이 없습니다.
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5 max-h-60 overflow-y-auto">
+                        {notifications.map((n) => (
+                          <li key={n.id}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveNavTab(n.tab);
+                                setShowNotifications(false);
+                              }}
+                              className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors"
+                            >
+                              <div className="flex items-center gap-1.5">
+                                {n.urgent && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+                                )}
+                                <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                  {n.title}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                {n.meta}
+                              </div>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 )}
-              </button>
+              </div>
 
-              {cloudUser ? (
+              {/* Weather & Air Quality Chip */}
+              <div className="relative hidden sm:block" ref={weatherRef}>
                 <button
                   type="button"
-                  onClick={() => setShowWindowControls(true)}
-                  title={`${cloudUser.email ?? 'Google 계정'} · Firebase 동기화 연결됨`}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/60 whitespace-nowrap shrink-0 transition-colors"
+                  onClick={() => setShowWeatherMenu((v) => !v)}
+                  title="기상·미세먼지 지역 변경 및 야외활동 기준"
+                  className="flex items-center gap-2 px-2.5 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-left transition-colors"
                 >
-                  <Cloud className="w-3.5 h-3.5" />
-                  <span className="max-w-[72px] truncate">
-                    {cloudUser.displayName || '동기화됨'}
-                  </span>
+                  <Sun className="w-5 h-5 text-amber-400 shrink-0" />
+                  <div className="leading-tight whitespace-nowrap">
+                    <div className="text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums">
+                      {weather ? `${regionShortLabel} ${weather.temperature}°C` : regionShortLabel}
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {weather && airEval ? (
+                        <>
+                          {weather.weatherLabel} | 미세먼지{' '}
+                          <span
+                            className={
+                              airEval.outdoorStatus === 'indoor'
+                                ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                                : airEval.outdoorStatus === 'caution'
+                                ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                                : 'text-blue-600 dark:text-blue-400 font-semibold'
+                            }
+                          >
+                            {airEval.pm10Grade}
+                          </span>
+                        </>
+                      ) : weatherLoading ? (
+                        '불러오는 중…'
+                      ) : (
+                        '기상 정보 확인'
+                      )}
+                    </div>
+                  </div>
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={cloudAuthLoading}
-                  onClick={() => void signInWithGoogle()}
-                  title="Google 로그인으로 Firebase 클라우드 동기화"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  로그인
-                </button>
-              )}
 
-              <button
-                type="button"
-                onClick={() => setShowWindowControls(true)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap shrink-0 transition-colors ${
-                  showWindowControls
-                    ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs dark:border-indigo-400 dark:bg-indigo-500'
-                    : 'border-indigo-300 dark:border-indigo-500/60 bg-indigo-50 dark:bg-indigo-950/75 text-indigo-700 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-900/80'
-                }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                대시보드 설정
-              </button>
-
-              {!isElectron && (
-                <button
-                  type="button"
-                  onClick={() => setShowBlueprintModal(true)}
-                  title="Windows 실행파일(.exe) 만들기 및 데스크톱 실행"
-                  className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Windows .exe
-                </button>
-              )}
-
-              {isElectron && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateSettings({
-                        dockSide: settings.dockSide === 'left' ? 'right' : 'left',
-                      })
-                    }
-                    title={
-                      settings.dockSide === 'left'
-                        ? '모니터 오른쪽 가장자리로 이동'
-                        : '모니터 왼쪽 가장자리로 이동'
-                    }
-                    aria-label={
-                      settings.dockSide === 'left'
-                        ? '모니터 오른쪽 가장자리로 이동'
-                        : '모니터 왼쪽 가장자리로 이동'
-                    }
-                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 transition-colors"
-                  >
-                    {settings.dockSide === 'left' ? (
-                      <PanelRight className="w-3.5 h-3.5" />
-                    ) : (
-                      <PanelLeft className="w-3.5 h-3.5" />
+                {showWeatherMenu && (
+                  <div className="absolute right-0 top-11 w-68 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-3.5 z-50 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-900 dark:text-slate-100">
+                        실시간 기상 · 대기질
+                      </span>
+                      <button
+                        type="button"
+                        onClick={refreshWeather}
+                        className="inline-flex items-center gap-1 text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        새로고침
+                      </button>
+                    </div>
+                    <select
+                      aria-label="지역 선택"
+                      value={settings.regionId}
+                      onChange={(e) => updateSettings({ regionId: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 text-xs"
+                    >
+                      {KOREAN_REGIONS.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}
+                        </option>
+                      ))}
+                    </select>
+                    {weather && airEval && (
+                      <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 space-y-1 tabular-nums">
+                        <div className="text-slate-700 dark:text-slate-300">
+                          PM10 {weather.pm10} ({airEval.pm10Grade}) · PM2.5 {weather.pm25}
+                        </div>
+                        <div
+                          className={`font-semibold ${
+                            airEval.outdoorStatus === 'indoor'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : airEval.outdoorStatus === 'caution'
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
+                        >
+                          {airEval.outdoorText}
+                        </div>
+                      </div>
                     )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updateSettings({ alwaysOnTop: !settings.alwaysOnTop })}
-                    title={
-                      settings.alwaysOnTop
-                        ? '항상 위 고정 켜짐 (클릭하여 해제)'
-                        : '항상 위 고정 켜기'
+                  </div>
+                )}
+              </div>
+
+              {/* Search Bar */}
+              <div className="relative hidden md:flex items-center">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    if (activeNavTab !== 'dashboard') {
+                      setActiveNavTab('dashboard');
+                      setCustomBoardView(false);
                     }
-                    aria-label={settings.alwaysOnTop ? '항상 위 고정 해제' : '항상 위 고정 켜기'}
-                    className={`p-1.5 rounded-lg border shrink-0 transition-colors ${
-                      settings.alwaysOnTop
-                        ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    {settings.alwaysOnTop ? (
-                      <Pin className="w-3.5 h-3.5" />
-                    ) : (
-                      <PinOff className="w-3.5 h-3.5" />
-                    )}
-                  </button>
+                  }}
+                  placeholder="Search"
+                  aria-label="대시보드 검색"
+                  className="w-36 lg:w-48 pl-8 pr-7 py-1.5 rounded-xl border border-slate-200/90 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/70 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-blue-500 transition-colors"
+                />
+                {searchQuery && (
                   <button
                     type="button"
-                    onClick={() => void window.electronAPI?.hideToTray?.()}
-                    title="시스템 트레이로 숨기기"
-                    aria-label="시스템 트레이로 숨기기"
-                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 transition-colors"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void window.electronAPI?.quitApp?.()}
-                    title="프로그램 완전 종료"
-                    aria-label="프로그램 종료"
-                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-700 hover:bg-red-50 dark:hover:bg-red-950/50 shrink-0 transition-colors"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="검색어 지우기"
+                    className="absolute right-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
-                </>
-              )}
+                )}
+              </div>
 
+              {/* User / Teacher Profile Chip */}
               <button
                 type="button"
-                onClick={collapseToTab}
-                title={`${settings.dockSide === 'left' ? '왼쪽' : '오른쪽'} 가장자리 탭으로 접기 (${settings.shortcut})`}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg bg-teal-700 text-white hover:bg-teal-800 whitespace-nowrap shrink-0 transition-colors"
+                disabled={cloudAuthLoading && !cloudUser}
+                onClick={() => {
+                  if (cloudUser) {
+                    setShowWindowControls(true);
+                  } else {
+                    void signInWithGoogle();
+                  }
+                }}
+                title={
+                  cloudUser
+                    ? `${cloudUser.email ?? 'Google 계정'} · 클릭하여 설정 열기`
+                    : 'Google 계정으로 로그인하여 클라우드 동기화'
+                }
+                className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-left shrink-0 disabled:opacity-50"
               >
-                {settings.dockSide === 'left' ? (
-                  <>
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                    사이드바 접기
-                  </>
-                ) : (
-                  <>
-                    사이드바 접기
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </>
-                )}
+                <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 dark:text-slate-300 shrink-0">
+                  <User className="w-4 h-4" />
+                </div>
+                <div className="hidden sm:block leading-tight whitespace-nowrap">
+                  <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                    {cloudUser
+                      ? `${cloudUser.displayName || '교사'} 선생님`
+                      : '로그인'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {roleBadgeText}
+                  </div>
+                </div>
               </button>
-            </div>
-          </header>
 
-          {/* LIVE STATUS BAR: Date, Period Countdown, Weather, Fine Dust & Outdoor Advisory */}
-          {visibleWidgets.statusBar && (
-          <div className="px-4 sm:px-5 py-2 bg-slate-100/80 dark:bg-slate-900/70 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs">
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-slate-700 dark:text-slate-300">
-              <span className="font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                {formatKoreanDate(now)}
-              </span>
-              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-              <span className="font-mono tabular-nums whitespace-nowrap">
-                <strong className="text-teal-700 dark:text-teal-400">
-                  {liveScheduleStatus.label}
-                </strong>
-                {remainingFormatted ? ` · ${remainingFormatted} 남음` : ` · ${timeClock}`}
-              </span>
-              {neisConfig.schoolName && neisConfig.schoolName !== '학교를 선택하세요' && (
-                <>
-                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-                  <span className="font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                    {neisConfig.schoolName}
-                  </span>
-                </>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-slate-700 dark:text-slate-300">
-              <div className="flex items-center gap-1 whitespace-nowrap">
-                <CloudSun className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
-                <select
-                  aria-label="지역 선택"
-                  value={settings.regionId}
-                  onChange={(e) => updateSettings({ regionId: e.target.value })}
-                  className="bg-transparent text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-none cursor-pointer"
-                >
-                  {KOREAN_REGIONS.map((r) => (
-                    <option key={r.id} value={r.id} className="bg-white dark:bg-slate-900">
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {weather && airEval ? (
-                <>
-                  <span className="font-mono tabular-nums whitespace-nowrap">
-                    {weather.temperature}°C {weather.weatherLabel} · PM10 {weather.pm10} ({airEval.pm10Grade}) · PM2.5 {weather.pm25}
-                  </span>
-                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-                  <span
-                    className={`font-semibold whitespace-nowrap ${
-                      airEval.outdoorStatus === 'indoor'
-                        ? 'text-red-700 dark:text-red-400'
-                        : airEval.outdoorStatus === 'caution'
-                        ? 'text-amber-700 dark:text-amber-400'
-                        : 'text-emerald-700 dark:text-emerald-400'
+              {/* Compact Utility Controls (Window Resize, Layout Edit, Electron Dock/Pin/Tray/Quit, Sidebar Collapse) */}
+              <div className="flex items-center gap-1 pl-1.5 border-l border-slate-200/80 dark:border-slate-800 shrink-0">
+                {/* Dashboard Window Resize Popover */}
+                <div className="relative" ref={windowSizeRef}>
+                  <button
+                    type="button"
+                    onClick={() => setShowWindowSizeMenu((v) => !v)}
+                    title={`대시보드 창 크기 조절 (${windowWidth}px · 높이 ${Math.round(windowHeightRatio * 100)}%)`}
+                    aria-label="대시보드 창 크기 조절"
+                    className={`p-1.5 rounded-lg border shrink-0 transition-colors ${
+                      showWindowSizeMenu
+                        ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                   >
-                    {airEval.outdoorText}
-                  </span>
-                </>
-              ) : weatherLoading ? (
-                <span className="text-slate-400">실시간 기상 불러오는 중…</span>
-              ) : (
+                    <Scaling className="w-3.5 h-3.5" />
+                  </button>
+
+                  {showWindowSizeMenu && (
+                    <div className="absolute right-0 top-10 w-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-3.5 z-50 space-y-3 text-xs">
+                      <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+                        <span className="font-bold text-slate-900 dark:text-slate-100">
+                          대시보드 창 크기 조절
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleApplyWindowSize({ windowWidth: 1360, windowHeightRatio: 0.98 })
+                          }
+                          className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                        >
+                          기본값 복원
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                          <span>가로 폭</span>
+                          <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                            {windowWidth}px
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1">
+                          {[
+                            { label: '슬림', w: 880 },
+                            { label: '표준', w: 1180 },
+                            { label: '와이드', w: 1360 },
+                            { label: '최대폭', w: 1600 },
+                          ].map((preset) => (
+                            <button
+                              key={preset.w}
+                              type="button"
+                              onClick={() => handleApplyWindowSize({ windowWidth: preset.w })}
+                              className={`py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                                Math.abs(windowWidth - preset.w) <= 30
+                                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="대시보드 가로 폭 슬라이더"
+                          min={720}
+                          max={1680}
+                          step={20}
+                          value={windowWidth}
+                          onChange={(e) =>
+                            handleApplyWindowSize({ windowWidth: Number(e.target.value) })
+                          }
+                          className="w-full accent-blue-600 cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                          <span>세로 높이 비율</span>
+                          <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                            {Math.round(windowHeightRatio * 100)}%
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {[
+                            { label: '컴팩트 (75%)', r: 0.75 },
+                            { label: '표준 (90%)', r: 0.9 },
+                            { label: '전체 (98%)', r: 0.98 },
+                          ].map((preset) => (
+                            <button
+                              key={preset.r}
+                              type="button"
+                              onClick={() => handleApplyWindowSize({ windowHeightRatio: preset.r })}
+                              className={`py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                Math.abs(windowHeightRatio - preset.r) < 0.04
+                                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="button"
-                  onClick={refreshWeather}
-                  className="inline-flex items-center gap-1 text-slate-500 hover:text-teal-700 dark:hover:text-teal-400"
+                  onClick={() => {
+                    const next = !layoutEditMode;
+                    setLayoutEditMode(next);
+                    if (next) {
+                      setActiveNavTab('dashboard');
+                      setCustomBoardView(true);
+                    }
+                  }}
+                  title={layoutEditMode ? '위젯 배치 편집 완료' : '위젯 자유 배치 편집'}
+                  aria-label={layoutEditMode ? '배치 편집 완료' : '배치 편집'}
+                  className={`p-1.5 rounded-lg border shrink-0 transition-colors ${
+                    layoutEditMode
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <RefreshCw className="w-3 h-3" />
-                  기상 정보 다시 불러오기
+                  {layoutEditMode ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Edit3 className="w-3.5 h-3.5" />
+                  )}
                 </button>
-              )}
+
+                {isElectron && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSettings({
+                          dockSide: settings.dockSide === 'left' ? 'right' : 'left',
+                        })
+                      }
+                      title={
+                        settings.dockSide === 'left'
+                          ? '모니터 오른쪽 가장자리로 이동'
+                          : '모니터 왼쪽 가장자리로 이동'
+                      }
+                      aria-label={
+                        settings.dockSide === 'left'
+                          ? '모니터 오른쪽 가장자리로 이동'
+                          : '모니터 왼쪽 가장자리로 이동'
+                      }
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 transition-colors"
+                    >
+                      {settings.dockSide === 'left' ? (
+                        <PanelRight className="w-3.5 h-3.5" />
+                      ) : (
+                        <PanelLeft className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateSettings({ alwaysOnTop: !settings.alwaysOnTop })}
+                      title={
+                        settings.alwaysOnTop
+                          ? '항상 위 고정 켜짐 (클릭하여 해제)'
+                          : '항상 위 고정 켜기'
+                      }
+                      aria-label={settings.alwaysOnTop ? '항상 위 고정 해제' : '항상 위 고정 켜기'}
+                      className={`p-1.5 rounded-lg border shrink-0 transition-colors ${
+                        settings.alwaysOnTop
+                          ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {settings.alwaysOnTop ? (
+                        <Pin className="w-3.5 h-3.5" />
+                      ) : (
+                        <PinOff className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void window.electronAPI?.hideToTray?.()}
+                      title="시스템 트레이로 숨기기"
+                      aria-label="시스템 트레이로 숨기기"
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 transition-colors"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void window.electronAPI?.quitApp?.()}
+                      title="프로그램 완전 종료"
+                      aria-label="프로그램 종료"
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-300 dark:hover:border-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/50 shrink-0 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={collapseToTab}
+                  title={`${settings.dockSide === 'left' ? '왼쪽' : '오른쪽'} 가장자리 탭으로 접기 (${settings.shortcut})`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  {settings.dockSide === 'left' ? (
+                    <>
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">사이드바 접기</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="hidden sm:inline">사이드바 접기</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
-          </div>
-          )}
-          </>
+          </header>
           )}
 
-          {/* MAIN ROLE-SWITCHABLE DASHBOARD CONTENT OR COMPACT CLOCK-ONLY VIEW */}
+          {/* MAIN WORKSPACE: Sidebar + Content Viewport OR Compact Clock-Only View */}
           {clockOnlyMode ? (
             <div className="p-2 flex flex-col gap-1.5">
               {isElectron && (
@@ -1801,188 +2251,369 @@ function DashboardShell() {
               </div>
             </div>
           ) : (
-          <div className={isElectron ? 'p-4 sm:p-5 flex-1 min-h-0 overflow-y-auto widget-scroll' : 'p-4 sm:p-5'}>
-            {settings.role === 'homeroom' ? (
-              <HomeroomDashboard
-                schoolName={neisConfig.schoolName}
-                schoolYear={settings.schoolYear}
-                semester={settings.semester}
-                teacherType={settings.teacherType}
-                grade={settings.grade}
-                classNm={settings.classNm}
-                specialistSubject={settings.specialistSubject}
-                specialistGrades={settings.specialistGrades}
-                weeklyTimetable={activeWeeklyTimetable}
-                todayWeekday={todayWeekday}
-                onUpdateWeeklyCell={handleUpdateWeeklyCell}
-                activePeriod={liveScheduleStatus.periodNumber ?? settings.simulatedPeriod}
-                onSelectActivePeriod={(p) => updateSettings({ simulatedPeriod: p })}
-                students={students}
-                onCycleAttendance={handleCycleAttendance}
-                onAddStudents={handleAddStudents}
-                onDeleteStudent={handleDeleteStudent}
-                studentNotes={studentNotes}
-                onAddStudentNote={handleAddStudentNote}
-                onToggleNoteResolved={handleToggleNoteResolved}
-                onDeleteNote={handleDeleteNote}
-                events={events}
-                onAddEvent={handleAddEvent}
-                onDeleteEvent={handleDeleteEvent}
-                calendarShareStatus={calendarShareStatus}
-                boardPosts={schoolBoardPosts}
-                boardMemberCount={schoolMembers.length}
-                currentUserUid={cloudUser?.uid}
-                onCreateBoardPost={handleCreateBoardPost}
-                onUpdateBoardPost={handleUpdateBoardPost}
-                onTogglePinBoardPost={handleTogglePinBoardPost}
-                onDeleteBoardPost={handleDeleteBoardPost}
-                onSignInGoogle={() => void signInWithGoogle()}
-                tasks={tasks}
-                onToggleTask={handleToggleTask}
-                onAddTask={handleAddTask}
-                onDeleteTask={handleDeleteTask}
-                meal={meal}
-                weeklyMeals={weeklyMeals}
-                mealsRefreshing={mealsRefreshing}
-                onRefreshMeals={() => void refreshMeals()}
-                hasSchoolConfigured={Boolean(neisConfig.officeCode.trim() && neisConfig.schoolCode.trim())}
-                onOpenNeisModal={() => setShowNeisModal(true)}
-                portals={portals}
-                onUpdatePortals={setPortals}
-                onResetPortals={() => setPortals(INITIAL_PORTALS)}
+            <div
+              style={
+                !isElectron && windowHeightRatio < 0.95
+                  ? { height: `${Math.round(windowHeightRatio * 84)}vh`, minHeight: '520px' }
+                  : undefined
+              }
+              className={
+                isElectron
+                  ? 'flex flex-1 min-h-0 overflow-hidden'
+                  : windowHeightRatio < 0.95
+                  ? 'flex overflow-hidden'
+                  : 'flex flex-1 min-h-[720px]'
+              }
+            >
+              <EduDeskSidebar
+                activeTab={activeNavTab}
+                onSelectTab={(tab) => {
+                  setActiveNavTab(tab);
+                  setCustomBoardView(false);
+                  setLayoutEditMode(false);
+                }}
+                customTabs={tabWidgetConfig.customTabs}
+                onOpenSettings={() => setShowWindowControls(true)}
+                settingsOpen={showWindowControls}
+                role={settings.role}
                 privacyBlur={settings.privacyBlur}
                 onTogglePrivacyBlur={() => updateSettings({ privacyBlur: !settings.privacyBlur })}
                 onOpenTool={(tool) => setActiveTool(tool)}
-                visibleWidgets={visibleWidgets}
-                onOpenSettings={() => setShowWindowControls(true)}
-                dailySchedule={dailySchedule}
-                dailyScheduleNotes={dailyScheduleNotes}
-                now={now}
-                onUpdateDailySchedule={setDailySchedule}
-                onUpdateDailyScheduleNotes={setDailyScheduleNotes}
-                onResetDailySchedule={() => {
-                  setDailySchedule(DEFAULT_DAILY_SCHEDULE);
-                  setDailyScheduleNotes(DEFAULT_DAILY_SCHEDULE_NOTES);
-                }}
-                clockPrefs={clockPrefs}
-                onUpdateClockPrefs={updateClockPrefs}
                 onToggleClockOnly={toggleClockOnlyMode}
-                layoutColumns={homeroomLayout}
-                columnCount={homeroomColCount}
-                layoutEditMode={layoutEditMode}
-                onChangeColumnCount={handleChangeHomeroomColCount}
-                onChangeLayoutColumns={setHomeroomLayout}
-                onResetLayout={() => {
-                  setHomeroomColCount(3);
-                  setHomeroomLayout(DEFAULT_HOMEROOM_LAYOUT);
-                }}
-                onExitLayoutEditMode={() => setLayoutEditMode(false)}
+                isElectron={isElectron}
+                onOpenBlueprintModal={() => setShowBlueprintModal(true)}
+                mobileOpen={mobileSidebarOpen}
+                onCloseMobile={() => setMobileSidebarOpen(false)}
               />
-            ) : !adminSessionUnlocked || !adminPasscodeInitialized ? (
-              <div className="min-h-[340px] flex items-center justify-center py-10">
-                <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg p-6 text-center space-y-4">
-                  <div className="mx-auto w-11 h-11 rounded-xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 flex items-center justify-center text-teal-700 dark:text-teal-300">
-                    <Lock className="w-5 h-5" />
+
+              <div className="flex-1 min-w-0 bg-[#F5F7FA] dark:bg-slate-950 p-4 sm:p-6 overflow-y-auto widget-scroll">
+                {/* Workspace Subheader: Section Title + Date + Role Mode Switcher */}
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                      {currentTabTitle}
+                    </h1>
+                    {visibleWidgets.statusBar && (
+                      <span className="hidden md:inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 px-2.5 py-1 rounded-lg tabular-nums">
+                        <span>{liveScheduleStatus.label}</span>
+                        {remainingFormatted && <span>· {remainingFormatted} 남음</span>}
+                      </span>
+                    )}
                   </div>
-                  <div className="space-y-1">
-                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                      교무·관리자용 잠금 보호 중
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                      교무·관리자 대시보드는 암호 인증 후 접속할 수 있습니다.
-                      {!adminPasscodeInitialized && ' (최초 접속 시 새 암호 변경이 필요합니다.)'}
-                    </p>
-                  </div>
-                  <div className="flex flex-col gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={requestSwitchToAdmin}
-                      className="w-full py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition-colors"
+
+                  <div className="flex items-center flex-wrap gap-2.5 shrink-0">
+                    <span className="text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                      {formatFullKoreanDate(now)}
+                    </span>
+
+                    {/* Teacher / Admin Mode Segmented Control */}
+                    <div
+                      role="group"
+                      aria-label="대시보드 모드 전환"
+                      className="inline-flex items-center p-0.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700 shadow-2xs"
                     >
-                      암호 입력하여 접속
-                    </button>
-                    <button
-                      type="button"
-                      onClick={switchToHomeroom}
-                      className="w-full py-2 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                    >
-                      담임·교과교사용으로 전환
-                    </button>
+                      <button
+                        type="button"
+                        onClick={switchToHomeroom}
+                        className={`px-3 py-1 rounded-[9px] text-xs font-semibold transition-colors whitespace-nowrap ${
+                          settings.role === 'homeroom'
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        교사 모드
+                      </button>
+                      <button
+                        type="button"
+                        onClick={requestSwitchToAdmin}
+                        className={`px-3 py-1 rounded-[9px] text-xs font-semibold transition-colors whitespace-nowrap ${
+                          settings.role === 'admin'
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        관리자 모드
+                      </button>
+                    </div>
+
+                    {activeNavTab === 'dashboard' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomBoardView((v) => !v);
+                          if (customBoardView) setLayoutEditMode(false);
+                        }}
+                        title={customBoardView ? '요약 대시보드 보기로 전환' : '전체 위젯 보드 보기'}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap ${
+                          customBoardView || layoutEditMode
+                            ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                            : 'border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <LayoutGrid className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">
+                          {customBoardView || layoutEditMode ? '요약 보기' : '전체 위젯'}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
+
+                {/* Role Security Gate & Tab Content */}
+                {settings.role === 'admin' && (!adminSessionUnlocked || !adminPasscodeInitialized) ? (
+                  <div className="min-h-[340px] flex items-center justify-center py-10">
+                    <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg p-6 text-center space-y-4">
+                      <div className="mx-auto w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 flex items-center justify-center text-blue-600 dark:text-blue-300">
+                        <Lock className="w-5 h-5" />
+                      </div>
+                      <div className="space-y-1">
+                        <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          교무·관리자용 잠금 보호 중
+                        </h2>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                          교무·관리자 대시보드는 암호 인증 후 접속할 수 있습니다.
+                          {!adminPasscodeInitialized && ' (최초 접속 시 새 암호 변경이 필요합니다.)'}
+                        </p>
+                      </div>
+                      <div className="flex flex-col gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={requestSwitchToAdmin}
+                          className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+                        >
+                          암호 입력하여 접속
+                        </button>
+                        <button
+                          type="button"
+                          onClick={switchToHomeroom}
+                          className="w-full py-2 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                        >
+                          교사 모드로 전환
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : activeNavTab === 'neis' ? (
+                  <NeisIntegrationHub
+                    neisConfig={neisConfig}
+                    schoolYear={settings.schoolYear}
+                    semester={settings.semester}
+                    neisSynced={Boolean(settings.neisSynced)}
+                    neisSyncedAt={settings.neisSyncedAt}
+                    mealsRefreshing={mealsRefreshing}
+                    onRefreshMeals={() => void refreshMeals()}
+                    onOpenNeisModal={() => setShowNeisModal(true)}
+                    onOpenSettings={() => setShowWindowControls(true)}
+                    cloudUser={
+                      cloudUser
+                        ? {
+                            uid: cloudUser.uid,
+                            displayName: cloudUser.displayName,
+                            email: cloudUser.email,
+                          }
+                        : null
+                    }
+                    cloudAuthLoading={cloudAuthLoading}
+                    cloudSyncing={cloudSyncing}
+                    cloudSyncMessage={cloudSyncMessage}
+                    cloudError={cloudSyncError || cloudAuthError}
+                    lastCloudSyncAt={lastCloudSyncAt}
+                    schoolMemberCount={schoolMembers.length}
+                    onSignInGoogle={() => void signInWithGoogle()}
+                    onSignOutGoogle={() => void signOutUser()}
+                    onBackupToCloud={() => void handleBackupToCloud()}
+                    onRestoreFromCloud={() => void handleRestoreFromCloud()}
+                    portals={portals}
+                    onUpdatePortals={setPortals}
+                    onResetPortals={() => setPortals(INITIAL_PORTALS)}
+                  />
+                ) : activeNavTab === 'dashboard' && !customBoardView && !layoutEditMode ? (
+                  <EduDeskOverview
+                    role={settings.role}
+                    teacherType={settings.teacherType}
+                    grade={settings.grade}
+                    classNm={settings.classNm}
+                    specialistSubject={settings.specialistSubject}
+                    now={now}
+                    events={events}
+                    staffLeaves={staffLeaves}
+                    students={students}
+                    tasks={tasks}
+                    weeklyTimetable={activeWeeklyTimetable}
+                    todayWeekday={todayWeekday}
+                    activePeriod={liveScheduleStatus.periodNumber ?? settings.simulatedPeriod}
+                    onSelectActivePeriod={(p) => updateSettings({ simulatedPeriod: p })}
+                    meal={meal}
+                    boardPosts={schoolBoardPosts}
+                    portals={portals}
+                    privacyBlur={settings.privacyBlur}
+                    hasSchoolConfigured={Boolean(
+                      neisConfig.officeCode.trim() && neisConfig.schoolCode.trim()
+                    )}
+                    searchQuery={searchQuery}
+                    visibleWidgets={visibleWidgets}
+                    onToggleTask={handleToggleTask}
+                    onAddTask={handleAddTask}
+                    onNavigateTab={(tab) => {
+                      setActiveNavTab(tab);
+                      setCustomBoardView(false);
+                    }}
+                    onOpenNeisModal={() => setShowNeisModal(true)}
+                    onOpenWidgetManager={() => setShowWidgetManager(true)}
+                  />
+                ) : settings.role === 'homeroom' ? (
+                  <HomeroomDashboard
+                    schoolName={neisConfig.schoolName}
+                    schoolYear={settings.schoolYear}
+                    semester={settings.semester}
+                    teacherType={settings.teacherType}
+                    grade={settings.grade}
+                    classNm={settings.classNm}
+                    specialistSubject={settings.specialistSubject}
+                    specialistGrades={settings.specialistGrades}
+                    weeklyTimetable={activeWeeklyTimetable}
+                    todayWeekday={todayWeekday}
+                    onUpdateWeeklyCell={handleUpdateWeeklyCell}
+                    activePeriod={liveScheduleStatus.periodNumber ?? settings.simulatedPeriod}
+                    onSelectActivePeriod={(p) => updateSettings({ simulatedPeriod: p })}
+                    students={students}
+                    onCycleAttendance={handleCycleAttendance}
+                    onAddStudents={handleAddStudents}
+                    onDeleteStudent={handleDeleteStudent}
+                    studentNotes={studentNotes}
+                    onAddStudentNote={handleAddStudentNote}
+                    onToggleNoteResolved={handleToggleNoteResolved}
+                    onDeleteNote={handleDeleteNote}
+                    events={events}
+                    onAddEvent={handleAddEvent}
+                    onDeleteEvent={handleDeleteEvent}
+                    calendarShareStatus={calendarShareStatus}
+                    boardPosts={schoolBoardPosts}
+                    boardMemberCount={schoolMembers.length}
+                    currentUserUid={cloudUser?.uid}
+                    onCreateBoardPost={handleCreateBoardPost}
+                    onUpdateBoardPost={handleUpdateBoardPost}
+                    onTogglePinBoardPost={handleTogglePinBoardPost}
+                    onDeleteBoardPost={handleDeleteBoardPost}
+                    onSignInGoogle={() => void signInWithGoogle()}
+                    tasks={tasks}
+                    onToggleTask={handleToggleTask}
+                    onAddTask={handleAddTask}
+                    onDeleteTask={handleDeleteTask}
+                    meal={meal}
+                    weeklyMeals={weeklyMeals}
+                    mealsRefreshing={mealsRefreshing}
+                    onRefreshMeals={() => void refreshMeals()}
+                    hasSchoolConfigured={Boolean(
+                      neisConfig.officeCode.trim() && neisConfig.schoolCode.trim()
+                    )}
+                    onOpenNeisModal={() => setShowNeisModal(true)}
+                    portals={portals}
+                    onUpdatePortals={setPortals}
+                    onResetPortals={() => setPortals(INITIAL_PORTALS)}
+                    privacyBlur={settings.privacyBlur}
+                    onTogglePrivacyBlur={() => updateSettings({ privacyBlur: !settings.privacyBlur })}
+                    onOpenTool={(tool) => setActiveTool(tool)}
+                    visibleWidgets={visibleWidgets}
+                    onOpenSettings={() => setShowWindowControls(true)}
+                    dailySchedule={dailySchedule}
+                    dailyScheduleNotes={dailyScheduleNotes}
+                    now={now}
+                    onUpdateDailySchedule={setDailySchedule}
+                    onUpdateDailyScheduleNotes={setDailyScheduleNotes}
+                    onResetDailySchedule={() => {
+                      setDailySchedule(DEFAULT_DAILY_SCHEDULE);
+                      setDailyScheduleNotes(DEFAULT_DAILY_SCHEDULE_NOTES);
+                    }}
+                    clockPrefs={clockPrefs}
+                    onUpdateClockPrefs={updateClockPrefs}
+                    onToggleClockOnly={toggleClockOnlyMode}
+                    layoutColumns={homeroomLayout}
+                    columnCount={homeroomColCount}
+                    layoutEditMode={layoutEditMode}
+                    onChangeColumnCount={handleChangeHomeroomColCount}
+                    onChangeLayoutColumns={setHomeroomLayout}
+                    onResetLayout={() => {
+                      setHomeroomColCount(3);
+                      setHomeroomLayout(DEFAULT_HOMEROOM_LAYOUT);
+                    }}
+                    onExitLayoutEditMode={() => setLayoutEditMode(false)}
+                    focusWidgetIds={focusHomeroomWidgets}
+                  />
+                ) : (
+                  <AdminDashboard
+                    schoolName={neisConfig.schoolName}
+                    schoolPhone={neisConfig.phone}
+                    events={events}
+                    onAddEvent={handleAddEvent}
+                    onDeleteEvent={handleDeleteEvent}
+                    calendarShareStatus={calendarShareStatus}
+                    boardPosts={schoolBoardPosts}
+                    boardMemberCount={schoolMembers.length}
+                    currentUserUid={cloudUser?.uid}
+                    onCreateBoardPost={handleCreateBoardPost}
+                    onUpdateBoardPost={handleUpdateBoardPost}
+                    onTogglePinBoardPost={handleTogglePinBoardPost}
+                    onDeleteBoardPost={handleDeleteBoardPost}
+                    onSignInGoogle={() => void signInWithGoogle()}
+                    staffLeaves={staffLeaves}
+                    onAssignSubstitute={handleAssignSubstitute}
+                    onAddStaffLeave={handleAddStaffLeave}
+                    onDeleteStaffLeave={handleDeleteStaffLeave}
+                    tasks={tasks}
+                    onCycleDocStatus={handleCycleDocStatus}
+                    onAddAdminDoc={handleAddAdminDoc}
+                    onDeleteTask={handleDeleteTask}
+                    roomBookings={roomBookings}
+                    onUpdateBookingStatus={handleUpdateBookingStatus}
+                    onAddRoomBooking={handleAddRoomBooking}
+                    onDeleteRoomBooking={handleDeleteRoomBooking}
+                    visitors={visitors}
+                    onToggleVisitorCheckIn={handleToggleVisitorCheckIn}
+                    onAddVisitor={handleAddVisitor}
+                    onDeleteVisitor={handleDeleteVisitor}
+                    safetyItems={safetyItems}
+                    onToggleSafetyItem={handleToggleSafetyItem}
+                    onAddSafetyItem={handleAddSafetyItem}
+                    onDeleteSafetyItem={handleDeleteSafetyItem}
+                    weather={weather}
+                    weeklyMeals={weeklyMeals}
+                    mealsRefreshing={mealsRefreshing}
+                    hasSchoolConfigured={Boolean(currentSchoolId)}
+                    onRefreshMeals={() => void refreshMeals()}
+                    onOpenNeisModal={() => setShowNeisModal(true)}
+                    portals={portals}
+                    onUpdatePortals={setPortals}
+                    onResetPortals={() => setPortals(INITIAL_PORTALS)}
+                    visibleWidgets={visibleWidgets}
+                    onOpenSettings={() => setShowWindowControls(true)}
+                    dailySchedule={dailySchedule}
+                    dailyScheduleNotes={dailyScheduleNotes}
+                    now={now}
+                    onUpdateDailySchedule={setDailySchedule}
+                    onUpdateDailyScheduleNotes={setDailyScheduleNotes}
+                    onResetDailySchedule={() => {
+                      setDailySchedule(DEFAULT_DAILY_SCHEDULE);
+                      setDailyScheduleNotes(DEFAULT_DAILY_SCHEDULE_NOTES);
+                    }}
+                    clockPrefs={clockPrefs}
+                    onUpdateClockPrefs={updateClockPrefs}
+                    onToggleClockOnly={toggleClockOnlyMode}
+                    layoutColumns={adminLayout}
+                    columnCount={adminColCount}
+                    layoutEditMode={layoutEditMode}
+                    onChangeColumnCount={handleChangeAdminColCount}
+                    onChangeLayoutColumns={setAdminLayout}
+                    onResetLayout={() => {
+                      setAdminColCount(3);
+                      setAdminLayout(DEFAULT_ADMIN_LAYOUT);
+                    }}
+                    onExitLayoutEditMode={() => setLayoutEditMode(false)}
+                    focusWidgetIds={focusAdminWidgets}
+                  />
+                )}
               </div>
-            ) : (
-              <AdminDashboard
-                schoolName={neisConfig.schoolName}
-                schoolPhone={neisConfig.phone}
-                events={events}
-                onAddEvent={handleAddEvent}
-                onDeleteEvent={handleDeleteEvent}
-                calendarShareStatus={calendarShareStatus}
-                boardPosts={schoolBoardPosts}
-                boardMemberCount={schoolMembers.length}
-                currentUserUid={cloudUser?.uid}
-                onCreateBoardPost={handleCreateBoardPost}
-                onUpdateBoardPost={handleUpdateBoardPost}
-                onTogglePinBoardPost={handleTogglePinBoardPost}
-                onDeleteBoardPost={handleDeleteBoardPost}
-                onSignInGoogle={() => void signInWithGoogle()}
-                staffLeaves={staffLeaves}
-                onAssignSubstitute={handleAssignSubstitute}
-                onAddStaffLeave={handleAddStaffLeave}
-                onDeleteStaffLeave={handleDeleteStaffLeave}
-                tasks={tasks}
-                onCycleDocStatus={handleCycleDocStatus}
-                onAddAdminDoc={handleAddAdminDoc}
-                onDeleteTask={handleDeleteTask}
-                roomBookings={roomBookings}
-                onUpdateBookingStatus={handleUpdateBookingStatus}
-                onAddRoomBooking={handleAddRoomBooking}
-                onDeleteRoomBooking={handleDeleteRoomBooking}
-                visitors={visitors}
-                onToggleVisitorCheckIn={handleToggleVisitorCheckIn}
-                onAddVisitor={handleAddVisitor}
-                onDeleteVisitor={handleDeleteVisitor}
-                safetyItems={safetyItems}
-                onToggleSafetyItem={handleToggleSafetyItem}
-                onAddSafetyItem={handleAddSafetyItem}
-                onDeleteSafetyItem={handleDeleteSafetyItem}
-                weather={weather}
-                weeklyMeals={weeklyMeals}
-                mealsRefreshing={mealsRefreshing}
-                hasSchoolConfigured={Boolean(currentSchoolId)}
-                onRefreshMeals={() => void refreshMeals()}
-                onOpenNeisModal={() => setShowNeisModal(true)}
-                portals={portals}
-                onUpdatePortals={setPortals}
-                onResetPortals={() => setPortals(INITIAL_PORTALS)}
-                visibleWidgets={visibleWidgets}
-                onOpenSettings={() => setShowWindowControls(true)}
-                dailySchedule={dailySchedule}
-                dailyScheduleNotes={dailyScheduleNotes}
-                now={now}
-                onUpdateDailySchedule={setDailySchedule}
-                onUpdateDailyScheduleNotes={setDailyScheduleNotes}
-                onResetDailySchedule={() => {
-                  setDailySchedule(DEFAULT_DAILY_SCHEDULE);
-                  setDailyScheduleNotes(DEFAULT_DAILY_SCHEDULE_NOTES);
-                }}
-                clockPrefs={clockPrefs}
-                onUpdateClockPrefs={updateClockPrefs}
-                onToggleClockOnly={toggleClockOnlyMode}
-                layoutColumns={adminLayout}
-                columnCount={adminColCount}
-                layoutEditMode={layoutEditMode}
-                onChangeColumnCount={handleChangeAdminColCount}
-                onChangeLayoutColumns={setAdminLayout}
-                onResetLayout={() => {
-                  setAdminColCount(3);
-                  setAdminLayout(DEFAULT_ADMIN_LAYOUT);
-                }}
-                onExitLayoutEditMode={() => setLayoutEditMode(false)}
-              />
-            )}
-          </div>
+            </div>
           )}
         </div>
       </main>
@@ -1994,7 +2625,7 @@ function DashboardShell() {
           <button
             type="button"
             onClick={() => setWidgetExpanded((v) => !v)}
-            className="font-semibold text-slate-900 dark:text-slate-100 hover:text-teal-700 dark:hover:text-teal-400 whitespace-nowrap"
+            className="font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 whitespace-nowrap"
           >
             {widgetExpanded ? '위젯 접기' : '위젯 열기'}
           </button>
@@ -2013,11 +2644,11 @@ function DashboardShell() {
             onClick={() => setShowTrayMenu((v) => !v)}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium transition-colors ${
               showTrayMenu
-                ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300'
+                ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                 : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <span className="w-2 h-2 rounded-xs bg-teal-700 dark:bg-teal-400" aria-hidden="true" />
+            <span className="w-2 h-2 rounded-xs bg-blue-600 dark:bg-blue-400" aria-hidden="true" />
             시스템 트레이
           </button>
           <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200 font-medium">
@@ -2077,7 +2708,7 @@ function DashboardShell() {
                 className="w-full px-3 py-2 text-left flex items-center justify-between text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <span>항상 위 모드</span>
-                <span className="font-medium text-teal-700 dark:text-teal-400">
+                <span className="font-medium text-blue-600 dark:text-blue-400">
                   {settings.alwaysOnTop ? '켜짐' : '꺼짐'}
                 </span>
               </button>
@@ -2112,7 +2743,7 @@ function DashboardShell() {
                 }}
                 className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
-                <Timer className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+                <Timer className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                 수업 타이머 바로 띄우기
               </button>
               <button
@@ -2123,7 +2754,7 @@ function DashboardShell() {
                 }}
                 className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
-                <Download className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+                <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                 윈도우 실행파일(.exe) 만들기
               </button>
             </div>
@@ -2247,6 +2878,21 @@ function DashboardShell() {
           setAdminPasscodeInitialized(getAdminPasscodeStatus().initialized);
           setAdminModalMode('change');
         }}
+        onOpenWidgetManager={() => {
+          setShowWindowControls(false);
+          setShowWidgetManager(true);
+        }}
+      />
+
+      <WidgetTabManagerModal
+        open={showWidgetManager}
+        onClose={() => setShowWidgetManager(false)}
+        activeRole={settings.role}
+        activeNavTab={activeNavTab}
+        visibleWidgets={visibleWidgets}
+        tabWidgetConfig={tabWidgetConfig}
+        onUpdateVisibleWidgets={(next) => updateSettings({ visibleWidgets: next })}
+        onUpdateTabWidgetConfig={(next) => updateSettings({ tabWidgetConfig: next })}
       />
 
       <AdminPasscodeModal

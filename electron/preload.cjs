@@ -8,6 +8,7 @@ if (isLocalHost) {
   contextBridge.exposeInMainWorld('electronAPI', {
     isElectron: true,
     setDockState: (payload) => ipcRenderer.invoke('electron:set-dock-state', payload),
+    setWindowSize: (size) => ipcRenderer.invoke('electron:set-window-size', size),
     setAlwaysOnTop: (enabled) => ipcRenderer.invoke('electron:set-always-on-top', Boolean(enabled)),
     setOpacity: (opacity) => ipcRenderer.invoke('electron:set-opacity', opacity),
     hideToTray: () => ipcRenderer.invoke('electron:hide-to-tray'),

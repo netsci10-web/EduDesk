@@ -168,6 +168,7 @@ interface HomeroomDashboardProps {
   onChangeLayoutColumns: (next: HomeroomWidgetId[][]) => void;
   onResetLayout: () => void;
   onExitLayoutEditMode: () => void;
+  focusWidgetIds?: HomeroomWidgetId[];
 }
 
 function getDDayInfo(dateStr: string): { label: string; isPast: boolean; isToday: boolean } {
@@ -250,6 +251,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
   onChangeLayoutColumns,
   onResetLayout,
   onExitLayoutEditMode,
+  focusWidgetIds,
 }) => {
   const schoolPrefix = schoolName && schoolName !== '학교를 선택하세요' ? `${schoolName} · ` : '';
   const profileSubtitle =
@@ -491,8 +493,24 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
     setNewTaskTitle('');
   };
 
-  const visibleMap: Record<HomeroomWidgetId, boolean> = useMemo(
-    () => ({
+  const visibleMap: Record<HomeroomWidgetId, boolean> = useMemo(() => {
+    if (focusWidgetIds !== undefined) {
+      const set = new Set(focusWidgetIds);
+      return {
+        clock: set.has('clock'),
+        timetable: set.has('timetable'),
+        dailySchedule: set.has('dailySchedule'),
+        miniTools: set.has('miniTools'),
+        schedule: set.has('schedule'),
+        board: set.has('board'),
+        meal: set.has('meal'),
+        weeklyMeal: set.has('weeklyMeal'),
+        attendanceNotes: set.has('attendanceNotes'),
+        tasks: set.has('tasks'),
+        portals: set.has('portals'),
+      };
+    }
+    return {
       clock: visibleWidgets.clock,
       timetable: visibleWidgets.timetable,
       dailySchedule: visibleWidgets.dailySchedule,
@@ -504,16 +522,31 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
       attendanceNotes: visibleWidgets.attendanceNotes,
       tasks: visibleWidgets.tasks,
       portals: visibleWidgets.portals,
-    }),
-    [visibleWidgets]
-  );
+    };
+  }, [visibleWidgets, focusWidgetIds]);
 
   const hasAnyVisible = Object.values(visibleMap).some(Boolean);
 
-  const normalizedCols = useMemo(
-    () => normalizeLayoutColumns(layoutColumns, DEFAULT_HOMEROOM_LAYOUT, columnCount),
-    [layoutColumns, columnCount]
-  );
+  const effectiveColCount: DashboardColumnCount = useMemo(() => {
+    if (focusWidgetIds !== undefined) {
+      return focusWidgetIds.length <= 1 ? 1 : 2;
+    }
+    return columnCount;
+  }, [focusWidgetIds, columnCount]);
+
+  const normalizedCols = useMemo(() => {
+    if (focusWidgetIds !== undefined) {
+      if (focusWidgetIds.length <= 1) return [focusWidgetIds];
+      const left: HomeroomWidgetId[] = [];
+      const right: HomeroomWidgetId[] = [];
+      focusWidgetIds.forEach((id, i) => {
+        if (i % 2 === 0) left.push(id);
+        else right.push(id);
+      });
+      return [left, right];
+    }
+    return normalizeLayoutColumns(layoutColumns, DEFAULT_HOMEROOM_LAYOUT, columnCount);
+  }, [focusWidgetIds, layoutColumns, columnCount]);
 
   const lanes: DashboardLaneConfig[] = useMemo(() => {
     const laneNamesByCount: Record<DashboardColumnCount, string[]> = {
@@ -528,12 +561,12 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
       3: 'lg:col-span-4',
       4: 'lg:col-span-3',
     };
-    const laneNames = laneNamesByCount[columnCount];
-    if (layoutEditMode) {
+    const laneNames = laneNamesByCount[effectiveColCount];
+    if (layoutEditMode && !focusWidgetIds) {
       return laneNames.map((label, i) => ({
         id: `hr-lane-${i}`,
         label,
-        spanClass: equalSpanByCount[columnCount],
+        spanClass: equalSpanByCount[effectiveColCount],
       }));
     }
 
@@ -543,8 +576,8 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
       .filter((idx) => idx !== -1);
 
     const spans: Record<number, string> = {};
-    for (let i = 0; i < columnCount; i++) {
-      spans[i] = equalSpanByCount[columnCount];
+    for (let i = 0; i < effectiveColCount; i++) {
+      spans[i] = equalSpanByCount[effectiveColCount];
     }
 
     if (activeIndices.length === 1) {
@@ -553,10 +586,10 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
       const [a, b] = activeIndices;
       const aHasWide = visiblePerCol[a].some((id) => id === 'schedule' || id === 'board' || id === 'meal' || id === 'weeklyMeal');
       const bHasWide = visiblePerCol[b].some((id) => id === 'schedule' || id === 'board' || id === 'meal' || id === 'weeklyMeal');
-      if (aHasWide && !bHasWide) {
+      if (aHasWide && !bHasWide && !focusWidgetIds) {
         spans[a] = 'lg:col-span-7';
         spans[b] = 'lg:col-span-5';
-      } else if (bHasWide && !aHasWide) {
+      } else if (bHasWide && !aHasWide && !focusWidgetIds) {
         spans[a] = 'lg:col-span-5';
         spans[b] = 'lg:col-span-7';
       } else {
@@ -596,7 +629,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
       label,
       spanClass: spans[i],
     }));
-  }, [columnCount, layoutEditMode, normalizedCols, visibleMap]);
+  }, [effectiveColCount, focusWidgetIds, layoutEditMode, normalizedCols, visibleMap]);
 
   if (!hasAnyVisible) {
     return (
@@ -1869,13 +1902,13 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
 
   return (
     <DashboardLayoutBoard<HomeroomWidgetId>
-      columns={layoutColumns}
+      columns={focusWidgetIds !== undefined ? normalizedCols : layoutColumns}
       defaultColumns={DEFAULT_HOMEROOM_LAYOUT}
       lanes={lanes}
       visibleMap={visibleMap}
       labels={HOMEROOM_WIDGET_LABELS}
-      editMode={layoutEditMode}
-      columnCount={columnCount}
+      editMode={focusWidgetIds ? false : layoutEditMode}
+      columnCount={effectiveColCount}
       onChangeColumnCount={onChangeColumnCount}
       onChangeColumns={onChangeLayoutColumns}
       onResetLayout={onResetLayout}

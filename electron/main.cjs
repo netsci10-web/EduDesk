@@ -45,6 +45,8 @@ let currentDockState = {
   columnCount: 3,
   alwaysOnTop: true,
   opacity: 0.96,
+  windowWidth: 1360,
+  windowHeightRatio: 0.98,
 };
 
 function getCleanChromeUserAgent() {
@@ -337,16 +339,19 @@ function applyDockWindowState(nextState) {
   }
 
   // Expanded docked sidebar panel on left or right edge of monitor (React handles smooth horizontal slide)
-  const desiredWidth =
-    columnCount >= 4 ? 1320 : columnCount === 3 ? 1180 : columnCount === 2 ? 840 : 450;
-  const width = Math.min(desiredWidth, Math.max(360, workArea.width - 40));
-  const height = Math.max(520, workArea.height - 16);
+  const fallbackWidth =
+    columnCount >= 4 ? 1360 : columnCount === 3 ? 1240 : columnCount === 2 ? 900 : 520;
+  const customW = Number(currentDockState.windowWidth);
+  const desiredWidth = Number.isFinite(customW) && customW >= 560 ? customW : fallbackWidth;
+  const width = Math.min(desiredWidth, Math.max(480, workArea.width - 24));
+  const heightRatio = Math.min(1, Math.max(0.55, Number(currentDockState.windowHeightRatio) || 0.98));
+  const height = Math.max(480, Math.round((workArea.height - 16) * heightRatio));
   const x = side === 'right' ? workArea.x + workArea.width - width : workArea.x;
-  const y = workArea.y + 8;
+  const y = workArea.y + Math.max(8, Math.round((workArea.height - height) / 2));
 
   mainWindow.setSkipTaskbar(false);
   mainWindow.setAlwaysOnTop(Boolean(alwaysOnTop), 'normal');
-  mainWindow.setMinimumSize(360, 480);
+  mainWindow.setMinimumSize(480, 480);
   mainWindow.setBounds({ x, y, width, height });
   mainWindow.setOpacity(targetUserOpacity);
 }
@@ -640,6 +645,18 @@ if (!singleInstance) {
     ipcMain.handle('electron:set-dock-state', (_event, payload) => {
       applyDockWindowState(payload || {});
       updateTrayMenu();
+    });
+
+    ipcMain.handle('electron:set-window-size', (_event, size) => {
+      if (!size || typeof size !== 'object') return;
+      const patch = {};
+      if (typeof size.width === 'number' && Number.isFinite(size.width)) {
+        patch.windowWidth = size.width;
+      }
+      if (typeof size.heightRatio === 'number' && Number.isFinite(size.heightRatio)) {
+        patch.windowHeightRatio = size.heightRatio;
+      }
+      applyDockWindowState(patch);
     });
 
     ipcMain.handle('electron:set-always-on-top', (_event, enabled) => {

@@ -9,10 +9,12 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Layers,
   Lock,
   LogIn,
   LogOut,
   MapPin,
+  Maximize2,
   Monitor,
   Moon,
   PanelLeft,
@@ -87,6 +89,7 @@ interface WidgetSettingsPanelProps {
   onRequestAdminRole: () => void;
   onSwitchToHomeroom: () => void;
   onOpenAdminPasswordChange: () => void;
+  onOpenWidgetManager: () => void;
 }
 
 type SectionKey = 'cloud' | 'school' | 'profile' | 'visibility' | 'privacy' | 'window';
@@ -144,6 +147,7 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
   onRequestAdminRole,
   onSwitchToHomeroom,
   onOpenAdminPasswordChange,
+  onOpenWidgetManager,
 }) => {
   const visibleWidgets: DashboardVisibility = useMemo(
     () => ({ ...DEFAULT_DASHBOARD_VISIBILITY, ...settings.visibleWidgets }),
@@ -363,27 +367,11 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
     setExpandedSections((prev) => ({ ...prev, school: true }));
   };
 
-  const toggleWidgetVisibility = (key: keyof DashboardVisibility) => {
-    onUpdateSettings({
-      visibleWidgets: {
-        ...visibleWidgets,
-        [key]: !visibleWidgets[key],
-      },
-    });
-  };
-
   const currentRoleWidgetItems =
     settings.role === 'homeroom' ? HOMEROOM_WIDGET_ITEMS : ADMIN_WIDGET_ITEMS;
 
   const visibleCount = currentRoleWidgetItems.filter((item) => visibleWidgets[item.key]).length;
-
-  const setAllRoleWidgets = (value: boolean) => {
-    const next: DashboardVisibility = { ...visibleWidgets };
-    currentRoleWidgetItems.forEach((item) => {
-      next[item.key] = value;
-    });
-    onUpdateSettings({ visibleWidgets: next });
-  };
+  const customTabCount = settings.tabWidgetConfig?.customTabs?.length ?? 0;
 
   const profileSummary =
     settings.role === 'admin'
@@ -1101,7 +1089,7 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
             )}
           </section>
 
-          {/* 3. 대시보드 위젯 선택 */}
+          {/* 3. 대시보드 위젯 선택 · 탭 구성 (별도 큰 창 열기) */}
           <section>
             <button
               type="button"
@@ -1115,82 +1103,39 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
                   <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
                 )}
                 <span className="font-semibold text-slate-900 dark:text-slate-100">
-                  대시보드 위젯 선택
+                  대시보드 위젯 · 탭 구성
                 </span>
               </div>
-              <span className="font-mono tabular-nums text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
-                {visibleCount}/{currentRoleWidgetItems.length} 표시
+              <span className="font-mono tabular-nums text-[11px] font-semibold text-blue-600 dark:text-blue-400 shrink-0">
+                표시 {visibleCount}/{currentRoleWidgetItems.length}
               </span>
             </button>
 
             {expandedSections.visibility && (
               <div className="px-5 pb-4 pt-1 space-y-2.5">
-                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>
-                    {settings.role === 'homeroom' ? '담임·교과교사용' : '교무·관리자용'} 위젯 구성
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setAllRoleWidgets(true)}
-                      className="text-teal-700 dark:text-teal-400 hover:underline font-medium"
-                    >
-                      모두 표시
-                    </button>
-                    <span className="text-slate-300 dark:text-slate-700">·</span>
-                    <button
-                      type="button"
-                      onClick={() => setAllRoleWidgets(false)}
-                      className="text-slate-500 dark:text-slate-400 hover:underline"
-                    >
-                      모두 숨김
-                    </button>
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/85 dark:border-slate-800 space-y-2">
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                    큰 전용 창에서 사이드바 탭을 추가·선택해 원하는 위젯을 배치하고, 대시보드 표시 여부를 따로 켜고 끌 수 있습니다.
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    <span>
+                      현재 대시보드 표시: <strong className="text-slate-800 dark:text-slate-100">{visibleCount}개</strong>
+                    </span>
+                    <span>
+                      추가 탭: <strong className="text-slate-800 dark:text-slate-100">{customTabCount}개</strong>
+                    </span>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  {currentRoleWidgetItems.map((item) => {
-                    const isShown = visibleWidgets[item.key];
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        aria-pressed={isShown}
-                        onClick={() => toggleWidgetVisibility(item.key)}
-                        className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-1.5 ${
-                          isShown
-                            ? 'border-teal-600/70 bg-teal-50/75 dark:bg-teal-950/45 shadow-2xs hover:bg-teal-50 dark:hover:bg-teal-950/65'
-                            : 'border-dashed border-slate-200 dark:border-slate-700/90 bg-slate-50/60 dark:bg-slate-900/50 hover:bg-slate-100/80 dark:hover:bg-slate-800/60 opacity-75'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-1.5">
-                          <span
-                            className={`text-xs font-semibold leading-snug ${
-                              isShown
-                                ? 'text-teal-950 dark:text-teal-100'
-                                : 'text-slate-500 dark:text-slate-400 line-through'
-                            }`}
-                          >
-                            {item.label}
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
-                              isShown
-                                ? 'bg-teal-700 text-white'
-                                : 'bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                            }`}
-                          >
-                            {isShown ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
-                            {isShown ? '표시' : '숨김'}
-                          </span>
-                        </div>
-                        <div className="text-[10px] leading-tight text-slate-500 dark:text-slate-400 line-clamp-2">
-                          {item.desc}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                <button
+                  type="button"
+                  onClick={onOpenWidgetManager}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <Layers className="w-3.5 h-3.5" />
+                  위젯 · 탭 선택 창 크게 열기
+                </button>
               </div>
             )}
           </section>

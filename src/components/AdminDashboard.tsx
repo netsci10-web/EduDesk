@@ -125,6 +125,7 @@ interface AdminDashboardProps {
   onChangeLayoutColumns: (next: AdminWidgetId[][]) => void;
   onResetLayout: () => void;
   onExitLayoutEditMode: () => void;
+  focusWidgetIds?: AdminWidgetId[];
 }
 
 function getDDayText(dateStr: string): { label: string; isPast: boolean; isToday: boolean } {
@@ -200,6 +201,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onChangeLayoutColumns,
   onResetLayout,
   onExitLayoutEditMode,
+  focusWidgetIds,
 }) => {
   const [scheduleFilter, setScheduleFilter] = useState<'전체' | '학사·회의' | '외부방문' | '특별실'>('전체');
   const [showAdminEvtForm, setShowAdminEvtForm] = useState(false);
@@ -385,8 +387,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return 'text-red-700 dark:text-red-400';
   };
 
-  const visibleMap: Record<AdminWidgetId, boolean> = useMemo(
-    () => ({
+  const visibleMap: Record<AdminWidgetId, boolean> = useMemo(() => {
+    if (focusWidgetIds !== undefined) {
+      const set = new Set(focusWidgetIds);
+      return {
+        adminKpi: set.has('adminKpi'),
+        clock: set.has('clock'),
+        dailySchedule: set.has('dailySchedule'),
+        board: set.has('board'),
+        adminSchedule: set.has('adminSchedule'),
+        weeklyMeal: set.has('weeklyMeal'),
+        adminStaff: set.has('adminStaff'),
+        adminDocs: set.has('adminDocs'),
+        adminOps: set.has('adminOps'),
+      };
+    }
+    return {
       adminKpi: visibleWidgets.adminKpi,
       clock: visibleWidgets.clock,
       dailySchedule: visibleWidgets.dailySchedule,
@@ -396,16 +412,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       adminStaff: visibleWidgets.adminStaff,
       adminDocs: visibleWidgets.adminDocs,
       adminOps: visibleWidgets.adminOps,
-    }),
-    [visibleWidgets]
-  );
+    };
+  }, [visibleWidgets, focusWidgetIds]);
 
   const hasAnyVisible = Object.values(visibleMap).some(Boolean);
 
-  const normalizedCols = useMemo(
-    () => normalizeLayoutColumns(layoutColumns, DEFAULT_ADMIN_LAYOUT, 1 + columnCount),
-    [layoutColumns, columnCount]
-  );
+  const effectiveBottomCount: DashboardColumnCount = useMemo(() => {
+    if (focusWidgetIds !== undefined) {
+      const nonKpiCount = focusWidgetIds.filter((id) => id !== 'adminKpi').length;
+      return nonKpiCount <= 1 ? 1 : 2;
+    }
+    return columnCount;
+  }, [focusWidgetIds, columnCount]);
+
+  const normalizedCols = useMemo(() => {
+    if (focusWidgetIds !== undefined) {
+      const top = focusWidgetIds.filter((id) => id === 'adminKpi');
+      const rest = focusWidgetIds.filter((id) => id !== 'adminKpi');
+      if (rest.length <= 1) return [top, rest];
+      const left: AdminWidgetId[] = [];
+      const right: AdminWidgetId[] = [];
+      rest.forEach((id, i) => {
+        if (i % 2 === 0) left.push(id);
+        else right.push(id);
+      });
+      return [top, left, right];
+    }
+    return normalizeLayoutColumns(layoutColumns, DEFAULT_ADMIN_LAYOUT, 1 + columnCount);
+  }, [focusWidgetIds, layoutColumns, columnCount]);
 
   const lanes: DashboardLaneConfig[] = useMemo(() => {
     const bottomNamesByCount: Record<DashboardColumnCount, string[]> = {
@@ -420,7 +454,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       3: 'lg:col-span-4',
       4: 'lg:col-span-3',
     };
-    const bottomNames = bottomNamesByCount[columnCount];
+    const bottomNames = bottomNamesByCount[effectiveBottomCount];
     const topLane: DashboardLaneConfig = {
       id: 'admin-lane-top',
       label: '상단 전체 열',
@@ -428,13 +462,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       isFullRow: true,
     };
 
-    if (layoutEditMode) {
+    if (layoutEditMode && !focusWidgetIds) {
       return [
         topLane,
         ...bottomNames.map((label, i) => ({
           id: `admin-lane-${i + 1}`,
           label,
-          spanClass: spanByCount[columnCount],
+          spanClass: spanByCount[effectiveBottomCount],
         })),
       ];
     }
@@ -452,7 +486,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         spanClass: effectiveSpan,
       })),
     ];
-  }, [columnCount, layoutEditMode, normalizedCols, visibleMap]);
+  }, [effectiveBottomCount, focusWidgetIds, layoutEditMode, normalizedCols, visibleMap]);
 
   if (!hasAnyVisible) {
     return (
@@ -1519,13 +1553,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   return (
     <div className="space-y-5">
       <DashboardLayoutBoard<AdminWidgetId>
-        columns={layoutColumns}
+        columns={focusWidgetIds !== undefined ? normalizedCols : layoutColumns}
         defaultColumns={DEFAULT_ADMIN_LAYOUT}
         lanes={lanes}
         visibleMap={visibleMap}
         labels={ADMIN_WIDGET_LABELS}
-        editMode={layoutEditMode}
-        columnCount={columnCount}
+        editMode={focusWidgetIds ? false : layoutEditMode}
+        columnCount={effectiveBottomCount}
         onChangeColumnCount={onChangeColumnCount}
         onChangeColumns={onChangeLayoutColumns}
         onResetLayout={onResetLayout}

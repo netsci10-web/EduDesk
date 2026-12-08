@@ -5,6 +5,8 @@ export interface ElectronDockPayload {
   columnCount: number;
   alwaysOnTop: boolean;
   opacity: number;
+  windowWidth?: number;
+  windowHeightRatio?: number;
 }
 
 export interface ElectronGoogleAuthPayload {
@@ -16,6 +18,7 @@ export interface ElectronGoogleAuthPayload {
 export interface ElectronDesktopAPI {
   isElectron: boolean;
   setDockState: (payload: ElectronDockPayload) => Promise<void>;
+  setWindowSize?: (size: { width?: number; heightRatio?: number }) => Promise<void>;
   setAlwaysOnTop: (enabled: boolean) => Promise<boolean>;
   setOpacity: (opacity: number) => Promise<void>;
   hideToTray: () => Promise<void>;
