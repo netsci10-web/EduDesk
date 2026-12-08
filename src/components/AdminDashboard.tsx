@@ -1554,7 +1554,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     <div className="space-y-5">
       <DashboardLayoutBoard<AdminWidgetId>
         columns={focusWidgetIds !== undefined ? normalizedCols : layoutColumns}
-        defaultColumns={DEFAULT_ADMIN_LAYOUT}
+        defaultColumns={focusWidgetIds !== undefined ? normalizedCols : DEFAULT_ADMIN_LAYOUT}
         lanes={lanes}
         visibleMap={visibleMap}
         labels={ADMIN_WIDGET_LABELS}

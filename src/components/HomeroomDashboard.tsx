@@ -1903,7 +1903,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
   return (
     <DashboardLayoutBoard<HomeroomWidgetId>
       columns={focusWidgetIds !== undefined ? normalizedCols : layoutColumns}
-      defaultColumns={DEFAULT_HOMEROOM_LAYOUT}
+      defaultColumns={focusWidgetIds !== undefined ? normalizedCols : DEFAULT_HOMEROOM_LAYOUT}
       lanes={lanes}
       visibleMap={visibleMap}
       labels={HOMEROOM_WIDGET_LABELS}

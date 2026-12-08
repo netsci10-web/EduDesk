@@ -308,9 +308,14 @@ function DashboardShell() {
     profileReady,
     authLoading: cloudAuthLoading,
     authError: cloudAuthError,
+    externalBrowserAuthWaiting,
     signInWithGoogle,
+    signInWithManualAuthCode,
+    cancelExternalBrowserAuth,
     signOutUser,
   } = useFirebaseAuth();
+  const [manualAuthCodeInput, setManualAuthCodeInput] = useState('');
+  const [showManualCodeField, setShowManualCodeField] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudSyncMessage, setCloudSyncMessage] = useState<string | null>(null);
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
@@ -378,6 +383,13 @@ function DashboardShell() {
 
   const windowWidth = settings.windowWidth ?? 1360;
   const windowHeightRatio = settings.windowHeightRatio ?? 0.98;
+  const [draftWindowWidth, setDraftWindowWidth] = useState<number>(windowWidth);
+  const [draftWindowHeightRatio, setDraftWindowHeightRatio] = useState<number>(windowHeightRatio);
+
+  useEffect(() => {
+    setDraftWindowWidth(windowWidth);
+    setDraftWindowHeightRatio(windowHeightRatio);
+  }, [windowWidth, windowHeightRatio, showWindowSizeMenu]);
 
   useEffect(() => {
     if (!isElectron) return;
@@ -2017,19 +2029,20 @@ function DashboardShell() {
                   </button>
 
                   {showWindowSizeMenu && (
-                    <div className="absolute right-0 top-10 w-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-3.5 z-50 space-y-3 text-xs">
+                    <div className="absolute right-0 top-10 w-80 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-4 z-50 space-y-3.5 text-xs">
                       <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
                         <span className="font-bold text-slate-900 dark:text-slate-100">
                           대시보드 창 크기 조절
                         </span>
                         <button
                           type="button"
-                          onClick={() =>
-                            handleApplyWindowSize({ windowWidth: 1360, windowHeightRatio: 0.98 })
-                          }
+                          onClick={() => {
+                            setDraftWindowWidth(1360);
+                            setDraftWindowHeightRatio(0.98);
+                          }}
                           className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
                         >
-                          기본값 복원
+                          기본값 선택
                         </button>
                       </div>
 
@@ -2037,7 +2050,12 @@ function DashboardShell() {
                         <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
                           <span>가로 폭</span>
                           <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                            {windowWidth}px
+                            {draftWindowWidth}px
+                            {draftWindowWidth !== windowWidth && (
+                              <span className="ml-1 text-[10px] text-blue-600 dark:text-blue-400">
+                                (현재 {windowWidth}px)
+                              </span>
+                            )}
                           </span>
                         </div>
                         <div className="grid grid-cols-4 gap-1">
@@ -2050,9 +2068,9 @@ function DashboardShell() {
                             <button
                               key={preset.w}
                               type="button"
-                              onClick={() => handleApplyWindowSize({ windowWidth: preset.w })}
+                              onClick={() => setDraftWindowWidth(preset.w)}
                               className={`py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
-                                Math.abs(windowWidth - preset.w) <= 30
+                                Math.abs(draftWindowWidth - preset.w) <= 30
                                   ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                               }`}
@@ -2067,10 +2085,8 @@ function DashboardShell() {
                           min={720}
                           max={1680}
                           step={20}
-                          value={windowWidth}
-                          onChange={(e) =>
-                            handleApplyWindowSize({ windowWidth: Number(e.target.value) })
-                          }
+                          value={draftWindowWidth}
+                          onChange={(e) => setDraftWindowWidth(Number(e.target.value))}
                           className="w-full accent-blue-600 cursor-pointer"
                         />
                       </div>
@@ -2079,7 +2095,12 @@ function DashboardShell() {
                         <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
                           <span>세로 높이 비율</span>
                           <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                            {Math.round(windowHeightRatio * 100)}%
+                            {Math.round(draftWindowHeightRatio * 100)}%
+                            {Math.abs(draftWindowHeightRatio - windowHeightRatio) >= 0.01 && (
+                              <span className="ml-1 text-[10px] text-blue-600 dark:text-blue-400">
+                                (현재 {Math.round(windowHeightRatio * 100)}%)
+                              </span>
+                            )}
                           </span>
                         </div>
                         <div className="grid grid-cols-3 gap-1.5">
@@ -2091,9 +2112,9 @@ function DashboardShell() {
                             <button
                               key={preset.r}
                               type="button"
-                              onClick={() => handleApplyWindowSize({ windowHeightRatio: preset.r })}
+                              onClick={() => setDraftWindowHeightRatio(preset.r)}
                               className={`py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                                Math.abs(windowHeightRatio - preset.r) < 0.04
+                                Math.abs(draftWindowHeightRatio - preset.r) < 0.03
                                   ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                               }`}
@@ -2102,6 +2123,47 @@ function DashboardShell() {
                             </button>
                           ))}
                         </div>
+                        <input
+                          type="range"
+                          aria-label="대시보드 세로 높이 비율 슬라이더"
+                          min={60}
+                          max={100}
+                          step={2}
+                          value={Math.round(draftWindowHeightRatio * 100)}
+                          onChange={(e) => setDraftWindowHeightRatio(Number(e.target.value) / 100)}
+                          className="w-full accent-blue-600 cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftWindowWidth(windowWidth);
+                            setDraftWindowHeightRatio(windowHeightRatio);
+                            setShowWindowSizeMenu(false);
+                          }}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                        >
+                          취소
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleApplyWindowSize({
+                              windowWidth: draftWindowWidth,
+                              windowHeightRatio: draftWindowHeightRatio,
+                            });
+                            setShowWindowSizeMenu(false);
+                            setShortcutToast(
+                              `창 크기 적용 완료 (${draftWindowWidth}px · 높이 ${Math.round(draftWindowHeightRatio * 100)}%)`
+                            );
+                          }}
+                          className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold shadow-xs transition-colors"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          적용
+                        </button>
                       </div>
                     </div>
                   )}
@@ -2336,6 +2398,16 @@ function DashboardShell() {
                       </button>
                     </div>
 
+                    <button
+                      type="button"
+                      onClick={() => setShowWidgetManager(true)}
+                      title="탭별 위젯 구성 및 대시보드 표시 설정"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium transition-colors whitespace-nowrap"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      <span className="hidden sm:inline">위젯 · 탭 설정</span>
+                    </button>
+
                     {activeNavTab === 'dashboard' && (
                       <button
                         type="button"
@@ -2343,16 +2415,16 @@ function DashboardShell() {
                           setCustomBoardView((v) => !v);
                           if (customBoardView) setLayoutEditMode(false);
                         }}
-                        title={customBoardView ? '요약 대시보드 보기로 전환' : '전체 위젯 보드 보기'}
+                        title={customBoardView ? '요약 대시보드 보기로 전환' : '상세 보드 보기'}
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap ${
                           customBoardView || layoutEditMode
                             ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                             : 'border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                         }`}
                       >
-                        <LayoutGrid className="w-3.5 h-3.5" />
+                        <Edit3 className="w-3.5 h-3.5" />
                         <span className="hidden sm:inline">
-                          {customBoardView || layoutEditMode ? '요약 보기' : '전체 위젯'}
+                          {customBoardView || layoutEditMode ? '요약 보기' : '상세 보드'}
                         </span>
                       </button>
                     )}
@@ -2444,6 +2516,10 @@ function DashboardShell() {
                     activePeriod={liveScheduleStatus.periodNumber ?? settings.simulatedPeriod}
                     onSelectActivePeriod={(p) => updateSettings({ simulatedPeriod: p })}
                     meal={meal}
+                    weeklyMeals={weeklyMeals}
+                    dailySchedule={dailySchedule}
+                    visitors={visitors}
+                    weather={weather}
                     boardPosts={schoolBoardPosts}
                     portals={portals}
                     privacyBlur={settings.privacyBlur}
@@ -2452,6 +2528,11 @@ function DashboardShell() {
                     )}
                     searchQuery={searchQuery}
                     visibleWidgets={visibleWidgets}
+                    dashboardWidgetIds={
+                      settings.role === 'homeroom'
+                        ? tabWidgetConfig.homeroom.dashboard
+                        : tabWidgetConfig.admin.dashboard
+                    }
                     onToggleTask={handleToggleTask}
                     onAddTask={handleAddTask}
                     onNavigateTab={(tab) => {
@@ -2460,6 +2541,8 @@ function DashboardShell() {
                     }}
                     onOpenNeisModal={() => setShowNeisModal(true)}
                     onOpenWidgetManager={() => setShowWidgetManager(true)}
+                    onOpenTool={(tool) => setActiveTool(tool)}
+                    onToggleClockOnly={toggleClockOnlyMode}
                   />
                 ) : settings.role === 'homeroom' ? (
                   <HomeroomDashboard
@@ -2891,9 +2974,106 @@ function DashboardShell() {
         activeNavTab={activeNavTab}
         visibleWidgets={visibleWidgets}
         tabWidgetConfig={tabWidgetConfig}
-        onUpdateVisibleWidgets={(next) => updateSettings({ visibleWidgets: next })}
-        onUpdateTabWidgetConfig={(next) => updateSettings({ tabWidgetConfig: next })}
+        onApplyConfig={({ visibleWidgets: nextVis, tabWidgetConfig: nextTabCfg, navigateToTab }) => {
+          updateSettings({
+            visibleWidgets: nextVis,
+            tabWidgetConfig: nextTabCfg,
+          });
+          if (navigateToTab) {
+            setActiveNavTab(navigateToTab);
+            setCustomBoardView(false);
+            setLayoutEditMode(false);
+          }
+          setShortcutToast('대시보드 위젯 및 탭 구성이 적용되었습니다.');
+        }}
       />
+
+      {externalBrowserAuthWaiting && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="외부 브라우저 Google 로그인 대기"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  기본 웹 브라우저에서 Google 로그인 진행 중
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Google 보안 정책에 따라 안전한 기본 브라우저(Chrome·Edge 등)에서 로그인 창을 열었습니다.
+                  브라우저에서 계정을 선택하면 에듀데스크 앱에 자동으로 로그인이 완료됩니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setManualAuthCodeInput('');
+                  setShowManualCodeField(false);
+                  cancelExternalBrowserAuth();
+                }}
+                aria-label="로그인 대기 닫기"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {cloudAuthError && (
+              <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+                {cloudAuthError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void signInWithGoogle()}
+                className="flex-1 py-2.5 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+              >
+                브라우저 로그인 창 다시 열기
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowManualCodeField((v) => !v)}
+                className="py-2.5 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                인증 코드 직접 입력
+              </button>
+            </div>
+
+            {showManualCodeField && (
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  학교 방화벽 등으로 자동 전달이 차단된 경우, 브라우저 화면에 표시된 인증 코드를 복사해 아래에 붙여넣어 주세요.
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={manualAuthCodeInput}
+                    onChange={(e) => setManualAuthCodeInput(e.target.value)}
+                    placeholder="브라우저의 인증 코드 붙여넣기"
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void signInWithManualAuthCode(manualAuthCodeInput).then(() => {
+                        setManualAuthCodeInput('');
+                        setShowManualCodeField(false);
+                      });
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-blue-600 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-blue-500 transition-colors shrink-0"
+                  >
+                    코드 적용
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <AdminPasscodeModal
         mode={adminModalMode}

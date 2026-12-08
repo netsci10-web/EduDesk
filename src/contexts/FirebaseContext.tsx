@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
@@ -16,7 +16,10 @@ interface FirebaseContextValue {
   profileReady: boolean;
   authLoading: boolean;
   authError: string | null;
+  externalBrowserAuthWaiting: boolean;
   signInWithGoogle: () => Promise<void>;
+  signInWithManualAuthCode: (code: string) => Promise<boolean>;
+  cancelExternalBrowserAuth: () => void;
   signOutUser: () => Promise<void>;
 }
 
@@ -73,6 +76,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [profileReady, setProfileReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [externalBrowserAuthWaiting, setExternalBrowserAuthWaiting] = useState(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
@@ -82,6 +86,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setProfileReady(false);
         return;
       }
+      setExternalBrowserAuthWaiting(false);
+      setAuthError(null);
       setProfileReady(false);
       ensureMasterUserProfile(nextUser)
         .then(() => setProfileReady(true))
@@ -92,68 +98,94 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return unsubscribe;
   }, []);
 
-  // Bridge credential returned from Electron's dedicated opaque Google auth host window
+  const completeSignInWithTokens = useCallback(
+    async (idToken?: string | null, accessToken?: string | null): Promise<boolean> => {
+      if (!idToken && !accessToken) return false;
+      setAuthLoading(true);
+      setAuthError(null);
+      try {
+        const credential = GoogleAuthProvider.credential(idToken ?? null, accessToken ?? null);
+        await signInWithCredential(auth, credential);
+        setExternalBrowserAuthWaiting(false);
+        return true;
+      } catch (err) {
+        setAuthError(err instanceof Error ? err.message : 'Google 로그인 연동에 실패했습니다.');
+        return false;
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    []
+  );
+
+  // Bridge credential returned from Electron's external system browser loopback server
   useEffect(() => {
     if (typeof window === 'undefined' || !window.electronAPI?.onGoogleAuthResult) return;
     return window.electronAPI.onGoogleAuthResult(async (payload) => {
       if (payload?.error) {
         setAuthError(payload.error);
         setAuthLoading(false);
+        setExternalBrowserAuthWaiting(false);
         return;
       }
       if (payload?.idToken || payload?.accessToken) {
-        setAuthLoading(true);
-        setAuthError(null);
-        try {
-          const credential = GoogleAuthProvider.credential(
-            payload.idToken ?? null,
-            payload.accessToken ?? null
-          );
-          await signInWithCredential(auth, credential);
-        } catch (err) {
-          setAuthError(err instanceof Error ? err.message : 'Google 로그인 연동에 실패했습니다.');
-        } finally {
-          setAuthLoading(false);
-        }
+        await completeSignInWithTokens(payload.idToken, payload.accessToken);
       }
     });
+  }, [completeSignInWithTokens]);
+
+  const signInWithManualAuthCode = useCallback(
+    async (code: string): Promise<boolean> => {
+      const trimmed = code.trim();
+      if (!trimmed) return false;
+      try {
+        const decoded = JSON.parse(atob(trimmed)) as {
+          idToken?: string | null;
+          accessToken?: string | null;
+        };
+        return await completeSignInWithTokens(decoded.idToken, decoded.accessToken);
+      } catch {
+        setAuthError('유효하지 않은 인증 코드입니다. 브라우저에서 복사한 코드를 정확히 붙여넣어 주세요.');
+        return false;
+      }
+    },
+    [completeSignInWithTokens]
+  );
+
+  const cancelExternalBrowserAuth = useCallback(() => {
+    setExternalBrowserAuthWaiting(false);
+    setAuthLoading(false);
   }, []);
 
   const signInWithGoogle = async () => {
-    setAuthLoading(true);
     setAuthError(null);
-    const startedAt = Date.now();
     const isElectron = typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
 
+    // In Electron desktop app: ALWAYS open Google OAuth in the user's real default system browser
+    // (Chrome / Edge) via shell.openExternal so Google never blocks embedded Electron WebViews
+    // with "브라우저 또는 앱이 안전하지 않을 수 있습니다".
+    if (isElectron && window.electronAPI?.openGoogleAuthWindow) {
+      setExternalBrowserAuthWaiting(true);
+      try {
+        await window.electronAPI.openGoogleAuthWindow();
+      } catch (err) {
+        setExternalBrowserAuthWaiting(false);
+        setAuthError(
+          err instanceof Error ? err.message : '외부 웹 브라우저 로그인 창을 열지 못했습니다.'
+        );
+      }
+      return;
+    }
+
+    setAuthLoading(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Google 로그인에 실패했습니다.';
-      const closedQuickly = msg.includes('popup-closed-by-user') && Date.now() - startedAt < 2500;
-      const shouldFallbackToAuthWindow =
-        isElectron &&
-        Boolean(window.electronAPI?.openGoogleAuthWindow) &&
-        (closedQuickly ||
-          msg.includes('popup-blocked') ||
-          msg.includes('cancelled-popup-request') ||
-          msg.includes('internal-error'));
-
-      if (shouldFallbackToAuthWindow) {
-        try {
-          await window.electronAPI?.openGoogleAuthWindow?.();
-          return;
-        } catch (fallbackErr) {
-          setAuthError(
-            fallbackErr instanceof Error ? fallbackErr.message : '로그인 창을 열지 못했습니다.'
-          );
-          return;
-        }
-      }
-
       if (msg.includes('auth/unauthorized-domain')) {
         const host = typeof window !== 'undefined' ? window.location.hostname : '';
         setAuthError(
-          `현재 실행 도메인(${host})이 Firebase 승인 도메인에 등록되어 있지 않습니다. (Firebase 콘솔 → Authentication → 설정 → 승인된 도메인에 추가하거나 최신 빌드에서 localhost로 실행해 주세요.)`
+          `현재 실행 도메인(${host})이 Firebase 승인 도메인에 등록되어 있지 않습니다. (Firebase 콘솔 → Authentication → 설정 → 승인된 도메인에 추가하거나 localhost로 실행해 주세요.)`
         );
       } else if (!msg.includes('popup-closed-by-user')) {
         setAuthError(msg);
@@ -166,6 +198,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const signOutUser = async () => {
     setAuthLoading(true);
     setAuthError(null);
+    setExternalBrowserAuthWaiting(false);
     try {
       await signOut(auth);
     } catch (err) {
@@ -183,7 +216,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         profileReady,
         authLoading,
         authError,
+        externalBrowserAuthWaiting,
         signInWithGoogle,
+        signInWithManualAuthCode,
+        cancelExternalBrowserAuth,
         signOutUser,
       }}
     >

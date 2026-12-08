@@ -108,10 +108,64 @@ function getTrayIconImage() {
   return img;
 }
 
+let localAuthPort = null;
+
+function handleAuthCallbackRequest(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  if (req.method !== 'POST') {
+    res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: false, error: 'Method Not Allowed' }));
+    return;
+  }
+
+  let body = '';
+  req.on('data', (chunk) => {
+    body += chunk;
+    if (body.length > 64 * 1024) {
+      req.destroy();
+    }
+  });
+  req.on('end', () => {
+    try {
+      const payload = JSON.parse(body || '{}');
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('electron:google-auth-result', payload);
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        if (!mainWindow.isVisible()) mainWindow.show();
+        mainWindow.focus();
+      }
+      if (authWindow && !authWindow.isDestroyed()) {
+        authWindow.close();
+        authWindow = null;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true }));
+    } catch (err) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Invalid JSON' }));
+    }
+  });
+}
+
 function createStaticDistServer(distDir) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const rawUrl = (req.url || '/').split('?')[0];
+
+      if (rawUrl === '/__electron_auth_callback' || rawUrl === '/api/electron-auth-complete') {
+        handleAuthCallbackRequest(req, res);
+        return;
+      }
+
       let relPath = decodeURIComponent(rawUrl);
       if (relPath === '/' || relPath === '') relPath = '/index.html';
 
@@ -126,6 +180,12 @@ function createStaticDistServer(distDir) {
 
       if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
         filePath = path.join(distDir, 'index.html');
+      }
+
+      if (!fs.existsSync(filePath)) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+        return;
       }
 
       const ext = path.extname(filePath).toLowerCase();
@@ -150,7 +210,8 @@ function createStaticDistServer(distDir) {
       server.listen(port, 'localhost', () => {
         const addr = server.address();
         const actualPort = typeof addr === 'object' && addr ? addr.port : port;
-        resolve({ server, url: `http://localhost:${actualPort}` });
+        localAuthPort = actualPort;
+        resolve({ server, port: actualPort, url: `http://localhost:${actualPort}` });
       });
     };
 
@@ -422,43 +483,21 @@ function attachAuthPopupHandlers(targetWindow, cleanUA) {
   });
 }
 
-function openDedicatedGoogleAuthWindow(cleanUA) {
-  if (!appBaseUrl) return;
+function openDedicatedGoogleAuthWindow() {
+  const baseUrl = appBaseUrl || localServerUrl;
+  if (!baseUrl) return;
   if (authWindow && !authWindow.isDestroyed()) {
-    authWindow.show();
-    authWindow.focus();
-    return;
+    authWindow.close();
+    authWindow = null;
   }
 
-  const separator = appBaseUrl.includes('?') ? '&' : '?';
-  const authUrl = `${appBaseUrl}${separator}electronAuth=1`;
+  const separator = baseUrl.includes('?') ? '&' : '?';
+  const portParam = localAuthPort ? `&callbackPort=${localAuthPort}` : '';
+  const authUrl = `${baseUrl}${separator}electronAuth=1${portParam}`;
 
-  authWindow = new BrowserWindow({
-    width: 460,
-    height: 360,
-    title: '에듀데스크 — Google 계정 로그인',
-    icon: getAppIconImage(),
-    frame: true,
-    transparent: false,
-    backgroundColor: '#f8fafc',
-    resizable: false,
-    center: true,
-    alwaysOnTop: true,
-    autoHideMenuBar: true,
-    show: true,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-    },
-  });
-
-  attachAuthPopupHandlers(authWindow, cleanUA);
-  authWindow.loadURL(authUrl);
-  authWindow.on('closed', () => {
-    authWindow = null;
-  });
+  // Open in the user's real default system browser (Chrome / Edge) so Google OAuth
+  // never blocks embedded Electron WebViews with "This browser or app may not be secure"
+  void shell.openExternal(authUrl);
 }
 
 function updateTrayMenu() {
@@ -559,15 +598,16 @@ async function createMainWindow(cleanUA) {
     }
   });
 
+  const distDir = path.join(__dirname, '../dist');
+  const started = await createStaticDistServer(distDir);
+  staticServer = started.server;
+  localServerUrl = started.url;
+
   const devUrl = process.env.ELECTRON_START_URL;
   if (devUrl) {
     appBaseUrl = devUrl;
     await mainWindow.loadURL(devUrl);
   } else {
-    const distDir = path.join(__dirname, '../dist');
-    const started = await createStaticDistServer(distDir);
-    staticServer = started.server;
-    localServerUrl = started.url;
     appBaseUrl = started.url;
     await mainWindow.loadURL(localServerUrl);
   }

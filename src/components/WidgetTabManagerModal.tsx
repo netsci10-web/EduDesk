@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   Check,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderPlus,
@@ -43,11 +44,60 @@ interface CatalogWidgetItem {
 
 export const HOMEROOM_WIDGET_CATALOG: CatalogWidgetItem[] = [
   {
+    id: 'schedule',
+    visibilityKey: 'schedule',
+    label: '오늘의 학사일정 · D-Day',
+    desc: '오늘·이번 주 학사일정, 학교 공유 행사 및 회의 일정',
+    category: '행정·일정',
+  },
+  {
+    id: 'attendanceNotes',
+    visibilityKey: 'attendanceNotes',
+    label: '출결 및 학생 특이사항',
+    desc: '학생 출결 상태 전환·보건·투약·하교 변경 메모 관리',
+    category: '학급·학생',
+  },
+  {
+    id: 'tasks',
+    visibilityKey: 'tasks',
+    label: '공문 마감 · 오늘의 할 일 (To-Do)',
+    desc: '공문 제출 마감 트래커 및 담임 개인 업무 체크리스트',
+    category: '행정·일정',
+  },
+  {
     id: 'timetable',
     visibilityKey: 'timetable',
-    label: '주간 시간표 (월~금)',
+    label: '오늘의 학급 시간표 (월~금)',
     desc: '1~6교시 교과 편성, 시정 안내 및 셀 직접 수정',
     category: '수업·시간표',
+  },
+  {
+    id: 'meal',
+    visibilityKey: 'meal',
+    label: '오늘의 급식 · 알레르기 주의',
+    desc: 'NEIS 실시간 급식 메뉴, 칼로리 및 학급 알레르기 주의 학생 매칭',
+    category: '학급·학생',
+  },
+  {
+    id: 'board',
+    visibilityKey: 'board',
+    label: '주요 공지 · 교직원 공유 게시판',
+    desc: '같은 학교 교직원 실시간 공지·협조·자료 공유 게시판',
+    category: '행정·일정',
+  },
+  {
+    id: 'portals',
+    visibilityKey: 'portals',
+    label: '자주 찾는 바로가기 (Quick Links)',
+    desc: 'NEIS·K-에듀파인·학교 홈페이지 등 주요 포털 원클릭 실행',
+    category: '행정·일정',
+  },
+  {
+    id: 'clock',
+    visibilityKey: 'clock',
+    label: '시계 (아날로그 · 디지털)',
+    desc: '아날로그·디지털 각 5종 테마와 초침·24시간 설정',
+    category: '생활·공통',
   },
   {
     id: 'dailySchedule',
@@ -64,66 +114,17 @@ export const HOMEROOM_WIDGET_CATALOG: CatalogWidgetItem[] = [
     category: '수업·시간표',
   },
   {
-    id: 'clock',
-    visibilityKey: 'clock',
-    label: '시계 (아날로그 · 디지털)',
-    desc: '아날로그·디지털 각 5종 테마와 초침·24시간 설정',
-    category: '생활·공통',
-  },
-  {
-    id: 'attendanceNotes',
-    visibilityKey: 'attendanceNotes',
-    label: '출결 및 학생 특이사항',
-    desc: '학생 출결 상태 전환·보건·투약·하교 변경 메모 관리',
-    category: '학급·학생',
-  },
-  {
-    id: 'tasks',
-    visibilityKey: 'tasks',
-    label: '담임 할 일 체크리스트',
-    desc: '오늘 마감 업무, 체크리스트 및 개인 할 일 추가',
-    category: '학급·학생',
-  },
-  {
-    id: 'schedule',
-    visibilityKey: 'schedule',
-    label: '학사일정 및 D-Day',
-    desc: 'NEIS 연동 학교 행사·학년 회의·공개수업 D-Day',
-    category: '행정·일정',
-  },
-  {
-    id: 'board',
-    visibilityKey: 'board',
-    label: '교직원 공유 게시판',
-    desc: '같은 학교 교직원 실시간 공지·협조·자료 공유',
-    category: '행정·일정',
-  },
-  {
-    id: 'meal',
-    visibilityKey: 'meal',
-    label: '오늘의 식단 · 알레르기 표',
-    desc: '오늘 급식 메뉴·칼로리·알레르기 주의 학생 자동 대조',
-    category: '생활·공통',
-  },
-  {
     id: 'weeklyMeal',
     visibilityKey: 'weeklyMeal',
     label: '금주의 식단 (월~금)',
-    desc: '이번 주 월~금 주간 급식 메뉴 한눈에 보기',
-    category: '생활·공통',
-  },
-  {
-    id: 'portals',
-    visibilityKey: 'portals',
-    label: '주요 업무 포털 바로가기',
-    desc: 'NEIS·K-에듀파인·하이클래스·에듀넷 빠른 실행',
+    desc: '이번 주 월~금 5일간의 주간 급식 식단표',
     category: '생활·공통',
   },
   {
     id: 'statusBar',
     visibilityKey: 'statusBar',
-    label: '현재 교시 · 카운트다운 표시',
-    desc: '작업 공간 상단의 현재 교시 및 남은 시간 표시',
+    label: '상단 현재 교시 · 카운트다운 배지',
+    desc: '작업 공간 상단의 현재 교시 및 남은 시간 실시간 표시',
     category: '생활·공통',
     globalOnly: true,
   },
@@ -133,15 +134,15 @@ export const ADMIN_WIDGET_CATALOG: CatalogWidgetItem[] = [
   {
     id: 'adminKpi',
     visibilityKey: 'adminKpi',
-    label: '핵심 운영 지표 (KPI 4종)',
-    desc: '복무·미배정 보결·대기질·오늘 방문객 요약 지표',
+    label: '상단 핵심 운영 지표 (4대 KPI)',
+    desc: '오늘 복무·미배정 보결·미세먼지·방문객 현황 요약 카드',
     category: '행정·일정',
   },
   {
     id: 'adminSchedule',
     visibilityKey: 'adminSchedule',
-    label: '학교 전체 일정 · 방문 · 특별실',
-    desc: '학교 공통 학사일정 및 외부 강사·방문자 체크',
+    label: '통합 학교 일정 · 외부 방문객',
+    desc: '학교 전체 행사·회의 및 외부 강사·방문객 출입 확인',
     category: '행정·일정',
   },
   {
@@ -159,32 +160,11 @@ export const ADMIN_WIDGET_CATALOG: CatalogWidgetItem[] = [
     category: '행정·일정',
   },
   {
-    id: 'adminOps',
-    visibilityKey: 'adminOps',
-    label: '특별실 승인 · 안전 점검 · 포털',
-    desc: '특별실 사용 승인·시설 안전 점검·교무 포털 실행',
-    category: '행정·일정',
-  },
-  {
-    id: 'board',
-    visibilityKey: 'board',
-    label: '교직원 공유 게시판',
-    desc: '같은 학교 교직원 실시간 공지·협조·자료 공유',
-    category: '행정·일정',
-  },
-  {
     id: 'dailySchedule',
     visibilityKey: 'dailySchedule',
     label: '일과 운영표 (시정표)',
     desc: '학교 공통 시정 운영 시간 및 방송 안내 메모',
     category: '수업·시간표',
-  },
-  {
-    id: 'clock',
-    visibilityKey: 'clock',
-    label: '시계 (아날로그 · 디지털)',
-    desc: '아날로그·디지털 각 5종 테마 시계',
-    category: '생활·공통',
   },
   {
     id: 'weeklyMeal',
@@ -194,9 +174,30 @@ export const ADMIN_WIDGET_CATALOG: CatalogWidgetItem[] = [
     category: '생활·공통',
   },
   {
+    id: 'board',
+    visibilityKey: 'board',
+    label: '교직원 공유 게시판',
+    desc: '같은 학교 교직원 실시간 공지·협조·자료 공유',
+    category: '행정·일정',
+  },
+  {
+    id: 'adminOps',
+    visibilityKey: 'adminOps',
+    label: '특별실 승인 · 안전 점검 · 포털',
+    desc: '특별실 사용 승인·시설 안전 점검·교무 포털 실행',
+    category: '행정·일정',
+  },
+  {
+    id: 'clock',
+    visibilityKey: 'clock',
+    label: '시계 (아날로그 · 디지털)',
+    desc: '아날로그·디지털 각 5종 테마 시계',
+    category: '생활·공통',
+  },
+  {
     id: 'statusBar',
     visibilityKey: 'statusBar',
-    label: '현재 교시 · 카운트다운 표시',
+    label: '상단 현재 교시 · 카운트다운 배지',
     desc: '작업 공간 상단의 현재 교시 및 남은 시간 표시',
     category: '생활·공통',
     globalOnly: true,
@@ -204,7 +205,7 @@ export const ADMIN_WIDGET_CATALOG: CatalogWidgetItem[] = [
 ];
 
 const BUILTIN_TABS: Array<{ id: string; label: string; desc: string }> = [
-  { id: 'dashboard', label: '대시보드', desc: '메인 대시보드(전체 위젯 보드)에 포함할 위젯 구성' },
+  { id: 'dashboard', label: '대시보드', desc: '메인 대시보드 화면에 표시할 위젯 목록 및 표시 순서' },
   { id: 'calendar', label: '학사일정', desc: '사이드바 [학사일정] 탭 클릭 시 열리는 위젯' },
   { id: 'attendance', label: '복무·출결 현황', desc: '사이드바 [복무·출결 현황] 탭 클릭 시 열리는 위젯' },
   { id: 'tasks', label: '공문·업무 마감', desc: '사이드바 [공문·업무 마감] 탭 클릭 시 열리는 위젯' },
@@ -221,8 +222,11 @@ interface WidgetTabManagerModalProps {
   activeNavTab: string;
   visibleWidgets: DashboardVisibility;
   tabWidgetConfig: TabWidgetConfig;
-  onUpdateVisibleWidgets: (next: DashboardVisibility) => void;
-  onUpdateTabWidgetConfig: (next: TabWidgetConfig) => void;
+  onApplyConfig: (payload: {
+    visibleWidgets: DashboardVisibility;
+    tabWidgetConfig: TabWidgetConfig;
+    navigateToTab?: string;
+  }) => void;
 }
 
 export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
@@ -232,13 +236,22 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
   activeNavTab,
   visibleWidgets,
   tabWidgetConfig,
-  onUpdateVisibleWidgets,
-  onUpdateTabWidgetConfig,
+  onApplyConfig,
 }) => {
   const [editingRole, setEditingRole] = useState<DashboardRole>(activeRole);
   const [selectedTabId, setSelectedTabId] = useState<string>(
     activeNavTab === 'neis' ? 'dashboard' : activeNavTab
   );
+  const [draftVisibleWidgets, setDraftVisibleWidgets] = useState<DashboardVisibility>(() => ({
+    ...DEFAULT_DASHBOARD_VISIBILITY,
+    ...visibleWidgets,
+  }));
+  const [draftTabWidgetConfig, setDraftTabWidgetConfig] = useState<TabWidgetConfig>(() => ({
+    homeroom: { ...DEFAULT_HOMEROOM_TAB_WIDGETS, ...(tabWidgetConfig.homeroom || {}) },
+    admin: { ...DEFAULT_ADMIN_TAB_WIDGETS, ...(tabWidgetConfig.admin || {}) },
+    customTabs: [...(tabWidgetConfig.customTabs || [])],
+  }));
+
   const [searchText, setSearchText] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<WidgetCategory>('전체');
   const [showNewTabForm, setShowNewTabForm] = useState(false);
@@ -246,29 +259,48 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
 
+  // Re-initialize draft state cleanly every time the modal opens
+  useEffect(() => {
+    if (!open) return;
+    setEditingRole(activeRole);
+    setSelectedTabId(activeNavTab === 'neis' ? 'dashboard' : activeNavTab);
+    setDraftVisibleWidgets({ ...DEFAULT_DASHBOARD_VISIBILITY, ...visibleWidgets });
+    setDraftTabWidgetConfig({
+      homeroom: { ...DEFAULT_HOMEROOM_TAB_WIDGETS, ...(tabWidgetConfig.homeroom || {}) },
+      admin: { ...DEFAULT_ADMIN_TAB_WIDGETS, ...(tabWidgetConfig.admin || {}) },
+      customTabs: [...(tabWidgetConfig.customTabs || [])],
+    });
+    setSearchText('');
+    setCategoryFilter('전체');
+    setShowNewTabForm(false);
+    setNewTabLabel('');
+    setRenamingTabId(null);
+    setRenameDraft('');
+  }, [open, activeRole, activeNavTab, visibleWidgets, tabWidgetConfig]);
+
   const catalog = editingRole === 'homeroom' ? HOMEROOM_WIDGET_CATALOG : ADMIN_WIDGET_CATALOG;
 
   const allTabs = useMemo(() => {
-    const custom = (tabWidgetConfig.customTabs || []).map((t) => ({
+    const custom = (draftTabWidgetConfig.customTabs || []).map((t) => ({
       id: t.id,
       label: t.label,
-      desc: '사용자 추가 탭 · 선택 시 이 탭에 넣은 위젯이 열립니다',
+      desc: '사용자 추가 탭 · 사이드바에서 선택 시 이 탭에 넣은 위젯이 열립니다',
       isCustom: true,
     }));
     return [
       ...BUILTIN_TABS.map((t) => ({ ...t, isCustom: false })),
       ...custom,
     ];
-  }, [tabWidgetConfig.customTabs]);
+  }, [draftTabWidgetConfig.customTabs]);
 
   const currentTabMeta =
     allTabs.find((t) => t.id === selectedTabId) ?? allTabs[0];
 
   const roleMap = useMemo<Record<string, string[]>>(() => {
     return editingRole === 'homeroom'
-      ? (tabWidgetConfig.homeroom as Record<string, string[]>)
-      : (tabWidgetConfig.admin as Record<string, string[]>);
-  }, [editingRole, tabWidgetConfig]);
+      ? (draftTabWidgetConfig.homeroom as Record<string, string[]>)
+      : (draftTabWidgetConfig.admin as Record<string, string[]>);
+  }, [editingRole, draftTabWidgetConfig]);
 
   const defaultRoleMap = useMemo<Record<string, string[]>>(() => {
     return editingRole === 'homeroom'
@@ -277,36 +309,72 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
   }, [editingRole]);
 
   const selectedTabWidgetIds: string[] = useMemo(() => {
-    if (roleMap[currentTabMeta.id]) return roleMap[currentTabMeta.id];
-    if (defaultRoleMap[currentTabMeta.id]) return defaultRoleMap[currentTabMeta.id];
-    return [];
-  }, [roleMap, defaultRoleMap, currentTabMeta.id]);
-
-  const setSelectedTabWidgets = (nextIds: string[]) => {
-    if (editingRole === 'homeroom') {
-      onUpdateTabWidgetConfig({
-        ...tabWidgetConfig,
-        homeroom: {
-          ...tabWidgetConfig.homeroom,
-          [currentTabMeta.id]: nextIds as HomeroomWidgetId[],
-        },
-      });
-    } else {
-      onUpdateTabWidgetConfig({
-        ...tabWidgetConfig,
-        admin: {
-          ...tabWidgetConfig.admin,
-          [currentTabMeta.id]: nextIds as AdminWidgetId[],
-        },
+    const raw = roleMap[currentTabMeta.id] ?? defaultRoleMap[currentTabMeta.id] ?? [];
+    if (currentTabMeta.id === 'dashboard') {
+      // For the 'dashboard' tab, keep the tab list in sync with draftVisibleWidgets
+      return raw.filter((id) => {
+        const meta = catalog.find((c) => c.id === id);
+        return meta ? draftVisibleWidgets[meta.visibilityKey] : true;
       });
     }
+    return raw;
+  }, [roleMap, defaultRoleMap, currentTabMeta.id, catalog, draftVisibleWidgets]);
+
+  const updateRoleTabList = (tabId: string, nextIds: string[]) => {
+    setDraftTabWidgetConfig((prev) => {
+      if (editingRole === 'homeroom') {
+        return {
+          ...prev,
+          homeroom: {
+            ...prev.homeroom,
+            [tabId]: nextIds as HomeroomWidgetId[],
+          },
+        };
+      }
+      return {
+        ...prev,
+        admin: {
+          ...prev.admin,
+          [tabId]: nextIds as AdminWidgetId[],
+        },
+      };
+    });
   };
 
   const handleToggleWidgetInTab = (widgetId: string) => {
-    if (selectedTabWidgetIds.includes(widgetId)) {
-      setSelectedTabWidgets(selectedTabWidgetIds.filter((id) => id !== widgetId));
+    const isCurrentlyInTab = selectedTabWidgetIds.includes(widgetId);
+    const meta = catalog.find((c) => c.id === widgetId);
+
+    if (currentTabMeta.id === 'dashboard') {
+      const nextShown = !isCurrentlyInTab;
+      if (meta) {
+        setDraftVisibleWidgets((prev) => ({
+          ...prev,
+          [meta.visibilityKey]: nextShown,
+        }));
+      }
+      const rawDashboard = roleMap.dashboard ?? defaultRoleMap.dashboard ?? [];
+      if (nextShown) {
+        const nextList = rawDashboard.includes(widgetId)
+          ? rawDashboard
+          : [...rawDashboard, widgetId];
+        updateRoleTabList('dashboard', nextList);
+      } else {
+        updateRoleTabList(
+          'dashboard',
+          rawDashboard.filter((id) => id !== widgetId)
+        );
+      }
+      return;
+    }
+
+    if (isCurrentlyInTab) {
+      updateRoleTabList(
+        currentTabMeta.id,
+        selectedTabWidgetIds.filter((id) => id !== widgetId)
+      );
     } else {
-      setSelectedTabWidgets([...selectedTabWidgetIds, widgetId]);
+      updateRoleTabList(currentTabMeta.id, [...selectedTabWidgetIds, widgetId]);
     }
   };
 
@@ -316,7 +384,7 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
     const next = [...selectedTabWidgetIds];
     const [moved] = next.splice(index, 1);
     next.splice(target, 0, moved);
-    setSelectedTabWidgets(next);
+    updateRoleTabList(currentTabMeta.id, next);
   };
 
   const handleCreateCustomTab = (e: React.FormEvent) => {
@@ -325,27 +393,29 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
     if (!label) return;
     const newId = `custom-${Date.now()}`;
     const newTab: CustomNavTab = { id: newId, label };
-    onUpdateTabWidgetConfig({
-      ...tabWidgetConfig,
-      customTabs: [...(tabWidgetConfig.customTabs || []), newTab],
-      homeroom: { ...tabWidgetConfig.homeroom, [newId]: [] },
-      admin: { ...tabWidgetConfig.admin, [newId]: [] },
-    });
+    setDraftTabWidgetConfig((prev) => ({
+      ...prev,
+      customTabs: [...(prev.customTabs || []), newTab],
+      homeroom: { ...prev.homeroom, [newId]: [] },
+      admin: { ...prev.admin, [newId]: [] },
+    }));
     setSelectedTabId(newId);
     setNewTabLabel('');
     setShowNewTabForm(false);
   };
 
   const handleDeleteCustomTab = (tabId: string) => {
-    const nextHomeroom = { ...tabWidgetConfig.homeroom };
-    const nextAdmin = { ...tabWidgetConfig.admin };
-    delete nextHomeroom[tabId];
-    delete nextAdmin[tabId];
-    onUpdateTabWidgetConfig({
-      ...tabWidgetConfig,
-      customTabs: (tabWidgetConfig.customTabs || []).filter((t) => t.id !== tabId),
-      homeroom: nextHomeroom,
-      admin: nextAdmin,
+    setDraftTabWidgetConfig((prev) => {
+      const nextHomeroom = { ...prev.homeroom };
+      const nextAdmin = { ...prev.admin };
+      delete nextHomeroom[tabId];
+      delete nextAdmin[tabId];
+      return {
+        ...prev,
+        customTabs: (prev.customTabs || []).filter((t) => t.id !== tabId),
+        homeroom: nextHomeroom,
+        admin: nextAdmin,
+      };
     });
     setSelectedTabId('dashboard');
     setRenamingTabId(null);
@@ -355,40 +425,76 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
     e.preventDefault();
     const trimmed = renameDraft.trim();
     if (!trimmed || !renamingTabId) return;
-    onUpdateTabWidgetConfig({
-      ...tabWidgetConfig,
-      customTabs: (tabWidgetConfig.customTabs || []).map((t) =>
+    setDraftTabWidgetConfig((prev) => ({
+      ...prev,
+      customTabs: (prev.customTabs || []).map((t) =>
         t.id === renamingTabId ? { ...t, label: trimmed } : t
       ),
-    });
+    }));
     setRenamingTabId(null);
     setRenameDraft('');
   };
 
   const handleResetSelectedTab = () => {
     const fallback = defaultRoleMap[currentTabMeta.id] ?? [];
-    setSelectedTabWidgets([...fallback]);
+    updateRoleTabList(currentTabMeta.id, [...fallback]);
+    if (currentTabMeta.id === 'dashboard') {
+      setDraftVisibleWidgets((prev) => {
+        const next = { ...prev };
+        catalog.forEach((item) => {
+          if (!item.globalOnly) {
+            next[item.visibilityKey] = fallback.includes(item.id);
+          }
+        });
+        return next;
+      });
+    }
   };
 
   const handleResetAll = () => {
-    onUpdateTabWidgetConfig(DEFAULT_TAB_WIDGET_CONFIG);
-    onUpdateVisibleWidgets(DEFAULT_DASHBOARD_VISIBILITY);
+    setDraftTabWidgetConfig({
+      homeroom: { ...DEFAULT_HOMEROOM_TAB_WIDGETS },
+      admin: { ...DEFAULT_ADMIN_TAB_WIDGETS },
+      customTabs: [],
+    });
+    setDraftVisibleWidgets({ ...DEFAULT_DASHBOARD_VISIBILITY });
     setSelectedTabId('dashboard');
   };
 
-  const handleToggleDashboardVisibility = (key: keyof DashboardVisibility) => {
-    onUpdateVisibleWidgets({
-      ...visibleWidgets,
-      [key]: !visibleWidgets[key],
-    });
+  const handleToggleDashboardVisibility = (item: CatalogWidgetItem) => {
+    const nextShown = !draftVisibleWidgets[item.visibilityKey];
+    setDraftVisibleWidgets((prev) => ({
+      ...prev,
+      [item.visibilityKey]: nextShown,
+    }));
+
+    if (!item.globalOnly) {
+      const currentDashboardList = roleMap.dashboard ?? defaultRoleMap.dashboard ?? [];
+      if (nextShown) {
+        if (!currentDashboardList.includes(item.id)) {
+          updateRoleTabList('dashboard', [...currentDashboardList, item.id]);
+        }
+      } else {
+        updateRoleTabList(
+          'dashboard',
+          currentDashboardList.filter((id) => id !== item.id)
+        );
+      }
+    }
   };
 
   const handleBulkDashboardVisibility = (value: boolean) => {
-    const next = { ...visibleWidgets };
-    catalog.forEach((item) => {
-      next[item.visibilityKey] = value;
+    setDraftVisibleWidgets((prev) => {
+      const next = { ...prev };
+      catalog.forEach((item) => {
+        next[item.visibilityKey] = value;
+      });
+      return next;
     });
-    onUpdateVisibleWidgets(next);
+    const nextDashboardIds = value
+      ? catalog.filter((item) => !item.globalOnly).map((item) => item.id as string)
+      : [];
+    updateRoleTabList('dashboard', nextDashboardIds);
   };
 
   const filteredCatalog = useMemo(() => {
@@ -404,7 +510,18 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
     });
   }, [catalog, searchText, categoryFilter]);
 
-  const dashboardVisibleCount = catalog.filter((item) => visibleWidgets[item.visibilityKey]).length;
+  const dashboardVisibleCount = catalog.filter(
+    (item) => draftVisibleWidgets[item.visibilityKey]
+  ).length;
+
+  const handleCommitApply = (navigateToSelectedTab = false) => {
+    onApplyConfig({
+      visibleWidgets: draftVisibleWidgets,
+      tabWidgetConfig: draftTabWidgetConfig,
+      navigateToTab: navigateToSelectedTab ? currentTabMeta.id : undefined,
+    });
+    onClose();
+  };
 
   if (!open) return null;
 
@@ -428,7 +545,7 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
                 대시보드 위젯 · 탭별 배치 관리
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                위쪽에서 탭을 선택·추가해 위젯을 배치하고, 아래 전체 위젯에서 대시보드 표시 여부를 따로 설정하세요
+                위쪽에서 탭을 선택·추가해 위젯을 배치하고, 아래 전체 위젯에서 대시보드 표시 여부를 설정한 뒤 [적용 완료]를 눌러주세요
               </p>
             </div>
           </div>
@@ -488,7 +605,14 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center flex-wrap gap-1.5 min-w-0">
                 {allTabs.map((tab) => {
-                  const tabIds = roleMap[tab.id] ?? defaultRoleMap[tab.id] ?? [];
+                  const rawTabIds = roleMap[tab.id] ?? defaultRoleMap[tab.id] ?? [];
+                  const tabIds =
+                    tab.id === 'dashboard'
+                      ? rawTabIds.filter((id) => {
+                          const meta = catalog.find((c) => c.id === id);
+                          return meta ? draftVisibleWidgets[meta.visibilityKey] : true;
+                        })
+                      : rawTabIds;
                   const isSelected = tab.id === currentTabMeta.id;
                   return (
                     <button
@@ -626,14 +750,14 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
             <div className="overflow-y-auto widget-scroll pr-1">
               {selectedTabWidgetIds.length === 0 ? (
                 <div className="py-5 px-4 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 text-center text-xs text-slate-400">
-                  이 탭에 넣은 위젯이 없습니다. 아래 전체 위젯 목록에서 <strong>+{currentTabMeta.label}에 넣기</strong>를 클릭해 추가하세요.
+                  이 탭에 넣은 위젯이 없습니다. 아래 전체 위젯 목록에서 <strong>+{currentTabMeta.label} 탭에 넣기</strong>를 클릭해 추가하세요.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   {selectedTabWidgetIds.map((widgetId, idx) => {
                     const meta = catalog.find((c) => c.id === widgetId);
                     if (!meta) return null;
-                    const shownOnDashboard = visibleWidgets[meta.visibilityKey];
+                    const shownOnDashboard = draftVisibleWidgets[meta.visibilityKey];
                     return (
                       <div
                         key={widgetId}
@@ -648,9 +772,9 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
                               {meta.label}
                             </span>
                           </div>
-                          {currentTabMeta.id === 'dashboard' && (
+                          {currentTabMeta.id !== 'dashboard' && (
                             <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                              {shownOnDashboard ? '대시보드 표시 중' : '대시보드 숨김 상태'}
+                              {shownOnDashboard ? '대시보드에도 표시 중' : '이 탭에만 표시 (대시보드 숨김)'}
                             </div>
                           )}
                         </div>
@@ -768,7 +892,7 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pb-2">
                   {filteredCatalog.map((item) => {
                     const inSelectedTab = selectedTabWidgetIds.includes(item.id);
-                    const isShownOnDashboard = visibleWidgets[item.visibilityKey];
+                    const isShownOnDashboard = draftVisibleWidgets[item.visibilityKey];
 
                     return (
                       <div
@@ -830,7 +954,7 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
                               type="button"
                               role="switch"
                               aria-checked={isShownOnDashboard}
-                              onClick={() => handleToggleDashboardVisibility(item.visibilityKey)}
+                              onClick={() => handleToggleDashboardVisibility(item)}
                               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
                                 isShownOnDashboard
                                   ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
@@ -861,18 +985,37 @@ export const WidgetTabManagerModal: React.FC<WidgetTabManagerModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-3 shrink-0 text-xs">
+        <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 shrink-0 text-xs">
           <span className="text-slate-500 dark:text-slate-400 tabular-nums">
             대시보드 표시 중 <strong className="text-slate-900 dark:text-slate-100">{dashboardVisibleCount}개</strong> ·{' '}
             [{currentTabMeta.label}] 탭 <strong className="text-blue-600 dark:text-blue-400">{selectedTabWidgetIds.length}개</strong>
           </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors"
-          >
-            적용 완료
-          </button>
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium transition-colors"
+            >
+              취소
+            </button>
+            {currentTabMeta.id !== activeNavTab && (
+              <button
+                type="button"
+                onClick={() => handleCommitApply(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 font-semibold transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                적용 후 [{currentTabMeta.label}] 탭 보기
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => handleCommitApply(false)}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors"
+            >
+              적용 완료
+            </button>
+          </div>
         </div>
       </div>
     </div>
