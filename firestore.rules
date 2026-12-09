@@ -92,9 +92,9 @@ service cloud.firestore {
           'adminKpi', 'adminSchedule', 'adminStaff', 'adminDocs', 'adminOps'
         ])
         && vw.keys().hasOnly([
-          'statusBar', 'clock', 'stickyMemo', 'timetable', 'dailySchedule', 'miniTools', 'schedule', 'board', 'meal', 'weeklyMeal',
+          'statusBar', 'clock', 'stickyMemo', 'timetable', 'dailySchedule', 'miniTools', 'todaySchedule', 'schedule', 'board', 'meal', 'weeklyMeal',
           'attendanceNotes', 'tasks', 'portals',
-          'adminKpi', 'adminSchedule', 'adminStaff', 'adminDocs', 'adminOps'
+          'adminKpi', 'adminTimetable', 'adminSchedule', 'adminStaff', 'adminDocs', 'adminOps'
         ])
         && vw.statusBar is bool
         && (!('clock' in vw) || vw.clock is bool)
@@ -102,6 +102,7 @@ service cloud.firestore {
         && vw.timetable is bool
         && (!('dailySchedule' in vw) || vw.dailySchedule is bool)
         && vw.miniTools is bool
+        && (!('todaySchedule' in vw) || vw.todaySchedule is bool)
         && vw.schedule is bool
         && (!('board' in vw) || vw.board is bool)
         && vw.meal is bool
@@ -110,6 +111,7 @@ service cloud.firestore {
         && vw.tasks is bool
         && vw.portals is bool
         && vw.adminKpi is bool
+        && (!('adminTimetable' in vw) || vw.adminTimetable is bool)
         && vw.adminSchedule is bool
         && vw.adminStaff is bool
         && vw.adminDocs is bool
@@ -214,12 +216,20 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidGuardianEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['name', 'phone'])
+        && entry.keys().hasOnly(['name', 'phone'])
+        && entry.name is string && entry.name.size() <= 40
+        && entry.phone is string && entry.phone.size() <= 30;
+    }
+
     function isValidStudent(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'number', 'name', 'attendance', 'allergies', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'number', 'name', 'gender', 'birthDate', 'studentPhone', 'parentPhone', 'memo',
+          'ownerId', 'number', 'name', 'gender', 'birthDate', 'studentPhone', 'address', 'parentName', 'parentPhone', 'guardians', 'schoolSiblings', 'memo',
           'attendance', 'allergies', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
@@ -230,7 +240,20 @@ service cloud.firestore {
         && (!('gender' in data) || data.gender in ['남', '여'])
         && isValidOptionalString(data, 'birthDate', 20)
         && isValidOptionalString(data, 'studentPhone', 30)
+        && isValidOptionalString(data, 'address', 120)
+        && isValidOptionalString(data, 'parentName', 40)
         && isValidOptionalString(data, 'parentPhone', 30)
+        && (!('guardians' in data) || (
+          data.guardians is list
+          && data.guardians.size() <= 6
+          && (data.guardians.size() < 1 || isValidGuardianEntry(data.guardians[0]))
+          && (data.guardians.size() < 2 || isValidGuardianEntry(data.guardians[1]))
+          && (data.guardians.size() < 3 || isValidGuardianEntry(data.guardians[2]))
+          && (data.guardians.size() < 4 || isValidGuardianEntry(data.guardians[3]))
+          && (data.guardians.size() < 5 || isValidGuardianEntry(data.guardians[4]))
+          && (data.guardians.size() < 6 || isValidGuardianEntry(data.guardians[5]))
+        ))
+        && isValidOptionalString(data, 'schoolSiblings', 80)
         && isValidOptionalString(data, 'memo', 120)
         && data.attendance in ['출석', '결석', '지각', '조퇴']
         && data.allergies is list && data.allergies.size() <= 19
@@ -501,7 +524,7 @@ service cloud.firestore {
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['attendance', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'gender', 'birthDate', 'studentPhone', 'parentPhone', 'memo',
+              'name', 'gender', 'birthDate', 'studentPhone', 'address', 'parentName', 'parentPhone', 'guardians', 'schoolSiblings', 'memo',
               'attendance', 'allergies', 'updatedAt'
             ])
           )

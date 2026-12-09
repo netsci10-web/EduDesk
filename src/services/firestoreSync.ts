@@ -53,6 +53,7 @@ function sanitizeVisibleWidgets(vw?: Partial<DashboardVisibility>): DashboardVis
     timetable: Boolean(vw?.timetable ?? DEFAULT_DASHBOARD_VISIBILITY.timetable),
     dailySchedule: Boolean(vw?.dailySchedule ?? DEFAULT_DASHBOARD_VISIBILITY.dailySchedule),
     miniTools: Boolean(vw?.miniTools ?? DEFAULT_DASHBOARD_VISIBILITY.miniTools),
+    todaySchedule: Boolean(vw?.todaySchedule ?? DEFAULT_DASHBOARD_VISIBILITY.todaySchedule),
     schedule: Boolean(vw?.schedule ?? DEFAULT_DASHBOARD_VISIBILITY.schedule),
     board: Boolean(vw?.board ?? DEFAULT_DASHBOARD_VISIBILITY.board),
     meal: Boolean(vw?.meal ?? DEFAULT_DASHBOARD_VISIBILITY.meal),
@@ -61,6 +62,7 @@ function sanitizeVisibleWidgets(vw?: Partial<DashboardVisibility>): DashboardVis
     tasks: Boolean(vw?.tasks ?? DEFAULT_DASHBOARD_VISIBILITY.tasks),
     portals: Boolean(vw?.portals ?? DEFAULT_DASHBOARD_VISIBILITY.portals),
     adminKpi: Boolean(vw?.adminKpi ?? DEFAULT_DASHBOARD_VISIBILITY.adminKpi),
+    adminTimetable: Boolean(vw?.adminTimetable ?? DEFAULT_DASHBOARD_VISIBILITY.adminTimetable),
     adminSchedule: Boolean(vw?.adminSchedule ?? DEFAULT_DASHBOARD_VISIBILITY.adminSchedule),
     adminStaff: Boolean(vw?.adminStaff ?? DEFAULT_DASHBOARD_VISIBILITY.adminStaff),
     adminDocs: Boolean(vw?.adminDocs ?? DEFAULT_DASHBOARD_VISIBILITY.adminDocs),
@@ -227,7 +229,20 @@ export async function loadTeacherWorkspaceFromCloud(uid: string): Promise<Hydrat
           gender: d.gender === '남' || d.gender === '여' ? d.gender : undefined,
           birthDate: d.birthDate ? String(d.birthDate) : undefined,
           studentPhone: d.studentPhone ? String(d.studentPhone) : undefined,
+          address: d.address ? String(d.address) : undefined,
+          parentName: d.parentName ? String(d.parentName) : undefined,
           parentPhone: d.parentPhone ? String(d.parentPhone) : undefined,
+          guardians: Array.isArray(d.guardians)
+            ? d.guardians
+                .filter((g): g is Record<string, unknown> => Boolean(g && typeof g === 'object'))
+                .map((g) => ({
+                  name: String(g.name || '').trim(),
+                  phone: String(g.phone || '').trim(),
+                }))
+                .filter((g) => g.name || g.phone)
+                .slice(0, 6)
+            : undefined,
+          schoolSiblings: d.schoolSiblings ? String(d.schoolSiblings) : undefined,
           memo: d.memo ? String(d.memo) : undefined,
           attendance: d.attendance,
           allergies: Array.isArray(d.allergies) ? d.allergies.map(Number) : [],
@@ -467,10 +482,26 @@ export async function saveStudentToCloud(uid: string, student: Student): Promise
     updatedAt: serverTimestamp(),
   };
   if (student.gender === '남' || student.gender === '여') mutable.gender = student.gender;
-  if (student.birthDate) mutable.birthDate = clamp(student.birthDate, 20);
-  if (student.studentPhone) mutable.studentPhone = clamp(student.studentPhone, 30);
-  if (student.parentPhone) mutable.parentPhone = clamp(student.parentPhone, 30);
-  if (student.memo) mutable.memo = clamp(student.memo, 120);
+  mutable.birthDate = student.birthDate ? clamp(student.birthDate, 20) : '';
+  mutable.studentPhone = student.studentPhone ? clamp(student.studentPhone, 30) : '';
+  mutable.address = student.address ? clamp(student.address, 120) : '';
+  if (Array.isArray(student.guardians)) {
+    const normalizedGuardians = student.guardians
+      .map((g) => ({
+        name: clamp(g.name, 40),
+        phone: clamp(g.phone, 30),
+      }))
+      .filter((g) => g.name || g.phone)
+      .slice(0, 6);
+    mutable.guardians = normalizedGuardians;
+    mutable.parentName = normalizedGuardians[0]?.name ?? '';
+    mutable.parentPhone = normalizedGuardians[0]?.phone ?? '';
+  } else {
+    if (student.parentName) mutable.parentName = clamp(student.parentName, 40);
+    if (student.parentPhone) mutable.parentPhone = clamp(student.parentPhone, 30);
+  }
+  mutable.schoolSiblings = student.schoolSiblings ? clamp(student.schoolSiblings, 80) : '';
+  mutable.memo = student.memo ? clamp(student.memo, 120) : '';
 
   try {
     const snap = await getDoc(ref);
@@ -499,6 +530,21 @@ export async function deleteStudentFromCloud(uid: string, studentNumber: number)
   }
 }
 
+const VALID_CALENDAR_CATEGORIES: CalendarEvent['category'][] = [
+  '학교행사',
+  '학년회의',
+  '공개수업',
+  '연수',
+  '외부방문',
+  '특별실',
+];
+
+function normalizeCalendarCategory(cat?: string): CalendarEvent['category'] {
+  return VALID_CALENDAR_CATEGORIES.includes(cat as CalendarEvent['category'])
+    ? (cat as CalendarEvent['category'])
+    : '학교행사';
+}
+
 export async function saveCalendarEventToCloud(uid: string, evt: CalendarEvent): Promise<void> {
   const docId = sanitizeDocId(evt.id);
   const path = `users/${uid}/calendarEvents/${docId}`;
@@ -506,12 +552,15 @@ export async function saveCalendarEventToCloud(uid: string, evt: CalendarEvent):
   const base: Record<string, unknown> = {
     title: clamp(evt.title, 120) || '일정',
     date: normalizeDate(evt.date),
-    category: evt.category,
+    category: normalizeCalendarCategory(evt.category),
     updatedAt: serverTimestamp(),
   };
-  if (evt.time) base.time = clamp(evt.time, 20);
-  if (evt.location) base.location = clamp(evt.location, 80);
-  if (evt.targetGrade) base.targetGrade = clamp(evt.targetGrade, 40);
+  const safeTime = clamp(evt.time, 20);
+  const safeLocation = clamp(evt.location, 80);
+  const safeTargetGrade = clamp(evt.targetGrade, 40);
+  if (safeTime) base.time = safeTime;
+  if (safeLocation) base.location = safeLocation;
+  if (safeTargetGrade) base.targetGrade = safeTargetGrade;
 
   try {
     const snap = await getDoc(ref);
@@ -673,12 +722,15 @@ export async function saveSchoolCalendarEventToCloud(
   const mutable: Record<string, unknown> = {
     title: clamp(evt.title, 120) || '학사일정',
     date: normalizeDate(evt.date),
-    category: evt.category,
+    category: normalizeCalendarCategory(evt.category),
     updatedAt: serverTimestamp(),
   };
-  if (evt.time) mutable.time = clamp(evt.time, 20);
-  if (evt.location) mutable.location = clamp(evt.location, 80);
-  if (evt.targetGrade) mutable.targetGrade = clamp(evt.targetGrade, 40);
+  const safeTime = clamp(evt.time, 20);
+  const safeLocation = clamp(evt.location, 80);
+  const safeTargetGrade = clamp(evt.targetGrade, 40);
+  if (safeTime) mutable.time = safeTime;
+  if (safeLocation) mutable.location = safeLocation;
+  if (safeTargetGrade) mutable.targetGrade = safeTargetGrade;
 
   try {
     const snap = await getDoc(ref);
@@ -700,7 +752,7 @@ export async function saveSchoolCalendarEventToCloud(
 }
 
 /**
- * Batch-share multiple NEIS academic calendar events to the school-wide collection (skipping duplicates).
+ * Batch-share multiple academic calendar events to the school-wide collection (skipping duplicates).
  */
 export async function saveSchoolCalendarEventsBatchToCloud(
   schoolId: string,
@@ -719,32 +771,56 @@ export async function saveSchoolCalendarEventsBatchToCloud(
       )
     );
     const existingIds = new Set(existingSnap.docs.map((d) => d.id));
-    const batch = writeBatch(db);
-    let writeCount = 0;
+    const existingKeys = new Set(
+      existingSnap.docs.map((d) => {
+        const data = d.data();
+        return `${String(data.date || '')}::${String(data.title || '').trim()}`;
+      })
+    );
 
-    for (const evt of eventsToShare.slice(0, 40)) {
+    const pendingToCreate: Array<{ docId: string; payload: Record<string, unknown> }> = [];
+    const seenBatchIds = new Set<string>();
+
+    for (const evt of eventsToShare.slice(0, 100)) {
+      const safeTitle = clamp(evt.title, 120) || '학사일정';
+      const safeDate = normalizeDate(evt.date);
+      const dedupKey = `${safeDate}::${safeTitle}`;
       const docId = sanitizeDocId(evt.id);
-      if (existingIds.has(docId)) continue;
-      const ref = doc(db, 'schools', schoolId, 'calendarEvents', docId);
+
+      if (existingIds.has(docId) || seenBatchIds.has(docId) || existingKeys.has(dedupKey)) {
+        continue;
+      }
+      seenBatchIds.add(docId);
+      existingKeys.add(dedupKey);
+
       const payload: Record<string, unknown> = {
         schoolId,
         createdByUid: uid,
         createdByName: clamp(authorName, 60) || '교직원',
-        title: clamp(evt.title, 120) || '학사일정',
-        date: normalizeDate(evt.date),
-        category: evt.category,
+        title: safeTitle,
+        date: safeDate,
+        category: normalizeCalendarCategory(evt.category),
         source: evt.source === 'neis' ? 'neis' : 'manual',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
-      if (evt.time) payload.time = clamp(evt.time, 20);
-      if (evt.location) payload.location = clamp(evt.location, 80);
-      if (evt.targetGrade) payload.targetGrade = clamp(evt.targetGrade, 40);
-      batch.set(ref, payload);
-      writeCount += 1;
+      const safeTime = clamp(evt.time, 20);
+      const safeLocation = clamp(evt.location, 80);
+      const safeTargetGrade = clamp(evt.targetGrade, 40);
+      if (safeTime) payload.time = safeTime;
+      if (safeLocation) payload.location = safeLocation;
+      if (safeTargetGrade) payload.targetGrade = safeTargetGrade;
+
+      pendingToCreate.push({ docId, payload });
     }
 
-    if (writeCount > 0) {
+    for (let i = 0; i < pendingToCreate.length; i += 40) {
+      const chunk = pendingToCreate.slice(i, i + 40);
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        const ref = doc(db, 'schools', schoolId, 'calendarEvents', item.docId);
+        batch.set(ref, item.payload);
+      }
       await batch.commit();
     }
   } catch (error) {

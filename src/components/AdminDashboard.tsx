@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Phone,
   Plus,
@@ -8,6 +8,14 @@ import {
 } from 'lucide-react';
 import { DEFAULT_ADMIN_LAYOUT } from '../data/initialData';
 import { evaluateAirGrade } from '../services/environmentApi';
+import {
+  formatHHMM,
+  formatIsoDate,
+  getWorkSyncDailySummary,
+  subscribeWorkSyncUpdates,
+  type WorkSyncDailySummary,
+  type WorkSyncEvent,
+} from '../services/workSyncStorage';
 import { ClockCard } from './ClockCard';
 import { DailyScheduleCard } from './DailyScheduleCard';
 import {
@@ -18,12 +26,31 @@ import {
 } from './DashboardLayoutBoard';
 import { QuickPortalsCard } from './QuickPortalsCard';
 import { SchoolBoardCard } from './SchoolBoardCard';
+import { SchoolWideTimetableCard } from './SchoolWideTimetableCard';
+import { SheetSchedulePanel } from './SheetSchedulePanel';
 import {
   isStickyMemoWidgetId,
   StickyMemoWidgetCard,
   useStickyMemoPads,
 } from './StickyMemoWidgetCard';
+import { TodayScheduleWidgetCard } from './TodayScheduleWidgetCard';
 import { WeeklyMealCard } from './WeeklyMealCard';
+import { WorkSyncAttendancePanel } from './WorkSyncAttendancePanel';
+
+function getLocalIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatShortKoreanDate(iso?: string): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  const days = ['일', '월', '화', '수', '목', '금', '토'];
+  return `${m}.${d}(${days[dt.getDay()]})`;
+}
 import type {
   AdminTask,
   AdminWidgetId,
@@ -32,6 +59,7 @@ import type {
   DailyScheduleItem,
   DashboardVisibility,
   DocStatus,
+  NeisConfig,
   PortalLink,
   SafetyCheckItem,
   SchoolBoardCategory,
@@ -48,7 +76,9 @@ const ADMIN_WIDGET_LABELS: Record<AdminWidgetId, string> = {
   clock: '시계',
   stickyMemo: '포스트잇 메모장',
   dailySchedule: '일과 운영표',
+  adminTimetable: '전교 당일 시간표 모음 (NEIS)',
   board: '교직원 공유 게시판',
+  todaySchedule: '오늘의 일정',
   adminSchedule: '통합 학교 일정 · 방문객',
   weeklyMeal: '금주의 식단',
   adminStaff: '교직원 복무 · 보결 배정',
@@ -59,8 +89,13 @@ const ADMIN_WIDGET_LABELS: Record<AdminWidgetId, string> = {
 interface AdminDashboardProps {
   schoolName: string;
   schoolPhone?: string;
+  neisConfig: NeisConfig;
+  schoolYear: string;
+  semester: '1' | '2';
+  activePeriod?: number;
   events: CalendarEvent[];
   onAddEvent: (evt: Omit<CalendarEvent, 'id'>) => void;
+  onAddEventsBatch?: (items: Array<Omit<CalendarEvent, 'id'>>) => void;
   onDeleteEvent: (id: string) => void;
   calendarShareStatus: 'live' | 'login-needed' | 'school-needed';
   boardPosts: SchoolBoardPost[];
@@ -148,8 +183,13 @@ function getDDayText(dateStr: string): { label: string; isPast: boolean; isToday
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   schoolName,
   schoolPhone,
+  neisConfig,
+  schoolYear,
+  semester,
+  activePeriod,
   events,
   onAddEvent,
+  onAddEventsBatch,
   onDeleteEvent,
   calendarShareStatus,
   boardPosts,
@@ -209,10 +249,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onExitLayoutEditMode,
   focusWidgetIds,
 }) => {
+  const [adminScheduleMode, setAdminScheduleMode] = useState<'sheet' | 'shared'>('sheet');
   const [scheduleFilter, setScheduleFilter] = useState<'전체' | '학사·회의' | '외부방문' | '특별실'>('전체');
   const [showAdminEvtForm, setShowAdminEvtForm] = useState(false);
   const [adminEvtTitle, setAdminEvtTitle] = useState('');
-  const [adminEvtDate, setAdminEvtDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [adminEvtDate, setAdminEvtDate] = useState(() => getLocalIsoDate(new Date()));
   const [adminEvtCat, setAdminEvtCat] = useState<CalendarEvent['category']>('학교행사');
 
   // Doc form
@@ -220,10 +261,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [docTitle, setDocTitle] = useState('');
   const [docDept, setDocDept] = useState('교무기획부');
   const [docAssignee, setDocAssignee] = useState('');
-  const [docDue, setDocDue] = useState(() => new Date().toISOString().slice(0, 10));
+  const [docDue, setDocDue] = useState(() => getLocalIsoDate(new Date()));
 
-  // Staff leave form + inline substitute assignment input map
+  // Staff leave form + WorkSync Pro panel toggle + inline substitute assignment input map
+  const [staffPanelMode, setStaffPanelMode] = useState<'worksync' | 'substitute'>('worksync');
   const [showLeaveForm, setShowLeaveForm] = useState(false);
+  const [leaveDateFilter, setLeaveDateFilter] = useState<'전체' | '오늘' | '예정'>('전체');
+  const [leaveDate, setLeaveDate] = useState(() => getLocalIsoDate(new Date()));
+  const [leaveEndDate, setLeaveEndDate] = useState('');
   const [leaveName, setLeaveName] = useState('');
   const [leaveRole, setLeaveRole] = useState('');
   const [leaveType, setLeaveType] = useState<StaffLeaveRecord['leaveType']>('출장');
@@ -254,6 +299,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [showManualModal, setShowManualModal] = useState(false);
   const [showEmergencyContacts, setShowEmergencyContacts] = useState(false);
 
+  const todayIso = useMemo(() => getLocalIsoDate(now), [now]);
+  const [workSyncToday, setWorkSyncToday] = useState<WorkSyncDailySummary>(() =>
+    getWorkSyncDailySummary(new Date())
+  );
+
+  useEffect(() => {
+    const refresh = () => setWorkSyncToday(getWorkSyncDailySummary(new Date()));
+    refresh();
+    return subscribeWorkSyncUpdates(refresh);
+  }, [todayIso]);
+
+  const filteredStaffLeaves = useMemo(() => {
+    const sorted = [...staffLeaves].sort((a, b) => {
+      const da = a.date || todayIso;
+      const db = b.date || todayIso;
+      return da.localeCompare(db);
+    });
+    if (leaveDateFilter === '전체') return sorted;
+    if (leaveDateFilter === '오늘') {
+      return sorted.filter((l) => {
+        const start = l.date || todayIso;
+        const end = l.endDate || start;
+        return start <= todayIso && end >= todayIso;
+      });
+    }
+    return sorted.filter((l) => {
+      const start = l.date || todayIso;
+      const end = l.endDate || start;
+      return end >= todayIso;
+    });
+  }, [staffLeaves, leaveDateFilter, todayIso]);
+
   const leaveCounts = useMemo(() => {
     let trip = 0;
     let annual = 0;
@@ -269,15 +346,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         else unassignedSubs++;
       }
     });
+    const useWs = workSyncToday.activeEvents.length > 0;
     return {
-      total: staffLeaves.length,
-      trip,
-      annual,
-      sick,
+      total: useWs ? workSyncToday.activeEvents.length : staffLeaves.length,
+      trip: useWs ? workSyncToday.tripCount : trip,
+      annual: useWs ? workSyncToday.annualCount : annual,
+      sick: useWs ? workSyncToday.sickCount : sick,
       unassignedSubs,
       assignedSubs,
     };
-  }, [staffLeaves]);
+  }, [staffLeaves, workSyncToday]);
+
+  const handleSyncWorkSyncEventToSub = (ev: WorkSyncEvent) => {
+    const s = new Date(ev.start);
+    const e = new Date(ev.end);
+    const startIso = formatIsoDate(s);
+    const endIso = formatIsoDate(e);
+    const mappedType: StaffLeaveRecord['leaveType'] =
+      ev.type === '출장'
+        ? '출장'
+        : ev.type === '연가'
+        ? '연가'
+        : ev.type === '병가'
+        ? '병가'
+        : '공가';
+    onAddStaffLeave({
+      date: startIso,
+      endDate: endIso > startIso ? endIso : undefined,
+      staffName: ev.name,
+      roleTitle: ev.position || '교직원',
+      leaveType: mappedType,
+      timeRange: `${formatHHMM(s) || '09:00'}–${formatHHMM(e) || '17:00'}`,
+      reason: ev.tripPlace ? `[${ev.tripPlace}] ${ev.details}` : ev.details || ev.originalStatus,
+      needsSubstitute: true,
+      substitutePeriods: '보결 시간 지정 필요',
+      substituteTeacher: null,
+    });
+  };
 
   const airEval = useMemo(() => {
     if (!weather) return null;
@@ -324,7 +429,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleSubmitLeave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!leaveName.trim()) return;
+    const normalizedStart = leaveDate || todayIso;
+    const normalizedEnd =
+      leaveEndDate && leaveEndDate > normalizedStart ? leaveEndDate : undefined;
     onAddStaffLeave({
+      date: normalizedStart,
+      endDate: normalizedEnd,
       staffName: leaveName.trim(),
       roleTitle: leaveRole.trim() || '교직원',
       leaveType,
@@ -338,6 +448,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setLeaveRole('');
     setLeaveReason('');
     setLeavePeriods('');
+    setLeaveEndDate('');
     setShowLeaveForm(false);
   };
 
@@ -405,7 +516,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               clock: set.has('clock'),
               stickyMemo: set.has('stickyMemo'),
               dailySchedule: set.has('dailySchedule'),
+              adminTimetable: set.has('adminTimetable'),
               board: set.has('board'),
+              todaySchedule: set.has('todaySchedule'),
               adminSchedule: set.has('adminSchedule'),
               weeklyMeal: set.has('weeklyMeal'),
               adminStaff: set.has('adminStaff'),
@@ -418,7 +531,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             clock: visibleWidgets.clock,
             stickyMemo: visibleWidgets.stickyMemo,
             dailySchedule: visibleWidgets.dailySchedule,
+            adminTimetable: visibleWidgets.adminTimetable,
             board: visibleWidgets.board,
+            todaySchedule: visibleWidgets.todaySchedule,
             adminSchedule: visibleWidgets.adminSchedule,
             weeklyMeal: visibleWidgets.weeklyMeal,
             adminStaff: visibleWidgets.adminStaff,
@@ -721,6 +836,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             />
         );
 
+      case 'adminTimetable':
+        return (
+          <SchoolWideTimetableCard
+            neisConfig={neisConfig}
+            schoolYear={schoolYear}
+            semester={semester}
+            now={now}
+            activePeriod={activePeriod}
+            hasSchoolConfigured={hasSchoolConfigured}
+            onOpenNeisModal={onOpenNeisModal}
+          />
+        );
+
+      case 'todaySchedule':
+        return (
+          <TodayScheduleWidgetCard
+            now={now}
+            events={events}
+            tasks={tasks}
+            onAddEvent={onAddEvent}
+            onDeleteEvent={onDeleteEvent}
+          />
+        );
+
       case 'adminSchedule':
         return (
             <section className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col">
@@ -744,158 +883,202 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setShowAdminEvtForm((v) => !v)}
-                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-                  >
-                    <Plus className="w-3 h-3" />
-                    일정 추가
-                  </button>
-                  <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg">
-                    {(['전체', '학사·회의', '외부방문', '특별실'] as const).map((tab) => (
-                      <button
-                        key={tab}
-                        type="button"
-                        onClick={() => setScheduleFilter(tab)}
-                        className={`px-2 py-1 text-[11px] font-medium rounded-md whitespace-nowrap transition-colors ${
-                          scheduleFilter === tab
-                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                        }`}
-                      >
-                        {tab}
-                      </button>
-                    ))}
+                  <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setAdminScheduleMode('sheet')}
+                      className={`px-2 py-1 text-[11px] font-semibold rounded-md whitespace-nowrap transition-colors ${
+                        adminScheduleMode === 'sheet'
+                          ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      시트 일정
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAdminScheduleMode('shared')}
+                      className={`px-2 py-1 text-[11px] font-semibold rounded-md whitespace-nowrap transition-colors ${
+                        adminScheduleMode === 'shared'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      공유 일정 ({events.length})
+                    </button>
                   </div>
+                  {adminScheduleMode === 'shared' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowAdminEvtForm((v) => !v)}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        <Plus className="w-3 h-3" />
+                        일정 추가
+                      </button>
+                      <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg">
+                        {(['전체', '학사·회의', '외부방문', '특별실'] as const).map((tab) => (
+                          <button
+                            key={tab}
+                            type="button"
+                            onClick={() => setScheduleFilter(tab)}
+                            className={`px-2 py-1 text-[11px] font-medium rounded-md whitespace-nowrap transition-colors ${
+                              scheduleFilter === tab
+                                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                            }`}
+                          >
+                            {tab}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
-              {showAdminEvtForm && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!adminEvtTitle.trim()) return;
-                    onAddEvent({
-                      title: adminEvtTitle.trim(),
-                      date: adminEvtDate,
-                      category: adminEvtCat,
-                    });
-                    setAdminEvtTitle('');
-                    setShowAdminEvtForm(false);
+              {adminScheduleMode === 'sheet' ? (
+                <SheetSchedulePanel
+                  now={now}
+                  existingEvents={events}
+                  onImportEventsToCalendar={(items) => {
+                    if (onAddEventsBatch) {
+                      onAddEventsBatch(items);
+                    } else {
+                      items.forEach((ev) => onAddEvent(ev));
+                    }
                   }}
-                  className="mt-3 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2"
-                >
-                  <input
-                    value={adminEvtTitle}
-                    onChange={(e) => setAdminEvtTitle(e.target.value)}
-                    placeholder="공유할 학교 학사일정 제목 입력"
-                    className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                  />
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="date"
-                      value={adminEvtDate}
-                      onChange={(e) => setAdminEvtDate(e.target.value)}
-                      className="px-2 py-1 text-xs font-mono rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                    />
-                    <select
-                      value={adminEvtCat}
-                      onChange={(e) => setAdminEvtCat(e.target.value as CalendarEvent['category'])}
-                      className="px-2 py-1 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
+              ) : (
+                <>
+                  {showAdminEvtForm && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!adminEvtTitle.trim()) return;
+                        onAddEvent({
+                          title: adminEvtTitle.trim(),
+                          date: adminEvtDate,
+                          category: adminEvtCat,
+                        });
+                        setAdminEvtTitle('');
+                        setShowAdminEvtForm(false);
+                      }}
+                      className="mt-3 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2"
                     >
-                      <option value="학교행사">학교행사</option>
-                      <option value="학년회의">학년회의</option>
-                      <option value="공개수업">공개수업</option>
-                      <option value="연수">연수</option>
-                      <option value="외부방문">외부방문</option>
-                      <option value="특별실">특별실</option>
-                    </select>
-                    <button
-                      type="submit"
-                      className="ml-auto px-3 py-1 text-xs font-medium rounded-md bg-teal-700 text-white hover:bg-teal-800 whitespace-nowrap"
-                    >
-                      등록
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/80 mt-2">
-                {filteredEvents.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-slate-400">
-                    등록된 일정이 없습니다. 대시보드 설정에서 학교 NEIS 동기화를 실행하거나 일정을 추가해 주세요.
-                  </p>
-                ) : (
-                  filteredEvents.map((evt) => {
-                    const d = getDDayText(evt.date);
-                    return (
-                      <div
-                        key={evt.id}
-                        className={`py-2.5 flex items-center justify-between gap-3 ${
-                          d.isPast ? 'opacity-45' : ''
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p
-                            className={`text-sm font-medium text-slate-900 dark:text-slate-100 truncate ${
-                              d.isPast ? 'line-through' : ''
-                            }`}
-                          >
-                            {evt.title}
-                          </p>
-                          <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            <span className="font-mono tabular-nums">{evt.date}</span>
-                            {evt.time && (
-                              <>
-                                <span>·</span>
-                                <span className="font-mono tabular-nums">{evt.time}</span>
-                              </>
-                            )}
-                            <span>·</span>
-                            <span>{evt.category}</span>
-                            {evt.location && (
-                              <>
-                                <span>·</span>
-                                <span className="truncate">{evt.location}</span>
-                              </>
-                            )}
-                            {evt.createdByName && (
-                              <>
-                                <span>·</span>
-                                <span className="truncate text-teal-700/80 dark:text-teal-400/80">
-                                  {evt.createdByName}
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span
-                            className={`font-mono tabular-nums text-xs font-semibold ${
-                              d.isToday
-                                ? 'text-teal-700 dark:text-teal-300'
-                                : d.isPast
-                                ? 'text-slate-400'
-                                : 'text-slate-700 dark:text-slate-300'
-                            }`}
-                          >
-                            {d.label}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteEvent(evt.id)}
-                            title="일정 삭제"
-                            className="p-1 text-slate-300 dark:text-slate-600 hover:text-rose-600 dark:hover:text-rose-400"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                      <input
+                        value={adminEvtTitle}
+                        onChange={(e) => setAdminEvtTitle(e.target.value)}
+                        placeholder="공유할 학교 학사일정 제목 입력"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="date"
+                          value={adminEvtDate}
+                          onChange={(e) => setAdminEvtDate(e.target.value)}
+                          className="px-2 py-1 text-xs font-mono rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                        />
+                        <select
+                          value={adminEvtCat}
+                          onChange={(e) => setAdminEvtCat(e.target.value as CalendarEvent['category'])}
+                          className="px-2 py-1 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                        >
+                          <option value="학교행사">학교행사</option>
+                          <option value="학년회의">학년회의</option>
+                          <option value="공개수업">공개수업</option>
+                          <option value="연수">연수</option>
+                          <option value="외부방문">외부방문</option>
+                          <option value="특별실">특별실</option>
+                        </select>
+                        <button
+                          type="submit"
+                          className="ml-auto px-3 py-1 text-xs font-medium rounded-md bg-teal-700 text-white hover:bg-teal-800 whitespace-nowrap"
+                        >
+                          등록
+                        </button>
                       </div>
-                    );
-                  })
-                )}
-              </div>
+                    </form>
+                  )}
+
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800/80 mt-2">
+                    {filteredEvents.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-slate-400">
+                        등록된 공유 일정이 없습니다. 상단 &apos;시트 일정&apos;에서 일괄 반영하거나 일정을 추가해 주세요.
+                      </p>
+                    ) : (
+                      filteredEvents.map((evt) => {
+                        const d = getDDayText(evt.date);
+                        return (
+                          <div
+                            key={evt.id}
+                            className={`py-2.5 flex items-center justify-between gap-3 ${
+                              d.isPast ? 'opacity-45' : ''
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p
+                                className={`text-sm font-medium text-slate-900 dark:text-slate-100 truncate ${
+                                  d.isPast ? 'line-through' : ''
+                                }`}
+                              >
+                                {evt.title}
+                              </p>
+                              <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                <span className="font-mono tabular-nums">{evt.date}</span>
+                                {evt.time && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="font-mono tabular-nums">{evt.time}</span>
+                                  </>
+                                )}
+                                <span>·</span>
+                                <span>{evt.category}</span>
+                                {evt.location && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="truncate">{evt.location}</span>
+                                  </>
+                                )}
+                                {evt.createdByName && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="truncate text-teal-700/80 dark:text-teal-400/80">
+                                      {evt.createdByName}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span
+                                className={`font-mono tabular-nums text-xs font-semibold ${
+                                  d.isToday
+                                    ? 'text-teal-700 dark:text-teal-300'
+                                    : d.isPast
+                                    ? 'text-slate-400'
+                                    : 'text-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                {d.label}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteEvent(evt.id)}
+                                title="일정 삭제"
+                                className="p-1 text-slate-300 dark:text-slate-600 hover:text-rose-600 dark:hover:text-rose-400"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </>
+              )}
 
               {/* 외부 방문객 출입 확인 스트립 */}
               <div className="mt-4 pt-3 border-t border-slate-200/80 dark:border-slate-800">
@@ -1007,25 +1190,83 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       case 'adminStaff':
         return (
             <section className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200/80 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/80 dark:border-slate-800">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    교직원 복무 및 보결 배정 현황
+                    교직원 복무 · 출결 및 보결 배정 현황
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    당일 출장·연가·병가 등록 및 보결 교사 배정
+                    {staffPanelMode === 'worksync'
+                      ? 'WorkSync Pro (NEIS 복무·출장 파일 연동 · 달력 · 기관현황 · 연간통계 · 방학복무)'
+                      : '일자별 출장·연가·병가 간편 등록 및 보결 교사 배정'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowLeaveForm((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  복무 등록
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setStaffPanelMode('worksync')}
+                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                        staffPanelMode === 'worksync'
+                          ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      기관 복무관리 (NEIS)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStaffPanelMode('substitute')}
+                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                        staffPanelMode === 'substitute'
+                          ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      보결 배정 ({staffLeaves.length})
+                    </button>
+                  </div>
+                  {staffPanelMode === 'substitute' && (
+                    <>
+                      <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg">
+                        {(['전체', '오늘', '예정'] as const).map((tab) => (
+                          <button
+                            key={tab}
+                            type="button"
+                            onClick={() => setLeaveDateFilter(tab)}
+                            className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors ${
+                              leaveDateFilter === tab
+                                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                            }`}
+                          >
+                            {tab}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowLeaveForm((v) => !v)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        복무 등록
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
 
+              {staffPanelMode === 'worksync' ? (
+                <div className="mt-3">
+                  <WorkSyncAttendancePanel
+                    schoolName={schoolName}
+                    now={now}
+                    onSyncEventToSubstitute={handleSyncWorkSyncEventToSub}
+                  />
+                </div>
+              ) : (
+                <>
               {showLeaveForm && (
                 <form
                   onSubmit={handleSubmitLeave}
@@ -1055,46 +1296,84 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <option value="공가">공가</option>
                     </select>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <input
-                      value={leaveTime}
-                      onChange={(e) => setLeaveTime(e.target.value)}
-                      placeholder="시간 (예: 10:30–16:30)"
-                      className="px-2 py-1.5 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                        시작 날짜
+                      </span>
+                      <input
+                        type="date"
+                        value={leaveDate}
+                        onChange={(e) => setLeaveDate(e.target.value)}
+                        className="px-2 py-1.5 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                        종료 날짜 (당일이면 비움)
+                      </span>
+                      <input
+                        type="date"
+                        min={leaveDate}
+                        value={leaveEndDate}
+                        onChange={(e) => setLeaveEndDate(e.target.value)}
+                        className="px-2 py-1.5 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                        시간
+                      </span>
+                      <input
+                        value={leaveTime}
+                        onChange={(e) => setLeaveTime(e.target.value)}
+                        placeholder="예: 09:00–16:30"
+                        className="px-2 py-1.5 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      />
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                     <input
                       value={leaveReason}
                       onChange={(e) => setLeaveReason(e.target.value)}
-                      placeholder="사유"
+                      placeholder="사유 (예: 교육지원청 협의회 참석)"
                       className="px-2 py-1.5 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                     />
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      value={leavePeriods}
-                      onChange={(e) => setLeavePeriods(e.target.value)}
-                      placeholder="보결 필요 시수 (비우면 보결 없음)"
-                      className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                    />
-                    <button
-                      type="submit"
-                      className="px-3 py-1.5 text-xs font-medium rounded bg-teal-700 text-white hover:bg-teal-800 whitespace-nowrap"
-                    >
-                      등록
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        value={leavePeriods}
+                        onChange={(e) => setLeavePeriods(e.target.value)}
+                        placeholder="보결 필요 시수 (비우면 보결 없음)"
+                        className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      />
+                      <button
+                        type="submit"
+                        className="px-3 py-1.5 text-xs font-medium rounded bg-teal-700 text-white hover:bg-teal-800 whitespace-nowrap"
+                      >
+                        등록
+                      </button>
+                    </div>
                   </div>
                 </form>
               )}
 
               <div className="divide-y divide-slate-100 dark:divide-slate-800/80 mt-2">
-                {staffLeaves.length === 0 ? (
+                {filteredStaffLeaves.length === 0 ? (
                   <p className="py-7 text-center text-xs text-slate-400">
-                    등록된 당일 교직원 복무 내역이 없습니다.
+                    {staffLeaves.length === 0
+                      ? '등록된 교직원 복무 내역이 없습니다.'
+                      : '선택한 날짜 조건에 해당하는 복무 내역이 없습니다.'}
                   </p>
                 ) : (
-                  staffLeaves.map((rec) => {
+                  filteredStaffLeaves.map((rec) => {
                     const isUnassigned = rec.needsSubstitute && !rec.substituteTeacher;
                     const draftSub = subDrafts[rec.id] ?? '';
+                    const recStart = rec.date || todayIso;
+                    const recEnd = rec.endDate && rec.endDate > recStart ? rec.endDate : '';
+                    const isTodayLeave = recStart <= todayIso && (recEnd || recStart) >= todayIso;
+                    const dateBadgeText = recEnd
+                      ? `${formatShortKoreanDate(recStart)}~${formatShortKoreanDate(recEnd)}`
+                      : formatShortKoreanDate(recStart);
                     return (
                       <div
                         key={rec.id}
@@ -1106,7 +1385,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 text-sm">
+                            <div className="flex items-center flex-wrap gap-1.5 text-sm">
                               <span className="font-semibold text-slate-900 dark:text-slate-100">
                                 {rec.staffName}
                               </span>
@@ -1125,6 +1404,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               >
                                 {rec.leaveType}
                               </span>
+                              {dateBadgeText && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-semibold ${
+                                    isTodayLeave
+                                      ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {dateBadgeText}
+                                </span>
+                              )}
                             </div>
                             <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                               <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
@@ -1194,6 +1484,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   })
                 )}
               </div>
+                </>
+              )}
             </section>
         );
 

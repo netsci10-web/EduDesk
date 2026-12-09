@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Calendar,
@@ -28,11 +28,24 @@ import {
 import { ClockCard } from './ClockCard';
 import type { EduDeskNavTab } from './EduDeskSidebar';
 import { PortalIcon } from './QuickPortalsCard';
+import { SchoolWideTimetableCard } from './SchoolWideTimetableCard';
 import {
   isStickyMemoWidgetId,
   StickyMemoWidgetCard,
   useStickyMemoPads,
 } from './StickyMemoWidgetCard';
+import { TodayScheduleWidgetCard } from './TodayScheduleWidgetCard';
+import {
+  fetchSchoolSheetSchedule,
+  getCachedScheduleData,
+  subscribeScheduleSheetUpdates,
+  type SheetScheduleData,
+} from '../services/schoolSheetSchedule';
+import {
+  getWorkSyncDailySummary,
+  subscribeWorkSyncUpdates,
+  type WorkSyncDailySummary,
+} from '../services/workSyncStorage';
 import type {
   AdminTask,
   CalendarEvent,
@@ -42,6 +55,7 @@ import type {
   DashboardVisibility,
   MealInfo,
   MiniToolType,
+  NeisConfig,
   PortalLink,
   SchoolBoardPost,
   StaffLeaveRecord,
@@ -84,6 +98,8 @@ interface EduDeskOverviewProps {
   dashboardWidgetIds?: string[];
   onToggleTask: (id: string) => void;
   onAddTask: (title: string, department: string, dueDate: string) => void;
+  onAddEvent?: (evt: Omit<CalendarEvent, 'id'>) => void;
+  onDeleteEvent?: (id: string) => void;
   onNavigateTab: (tab: EduDeskNavTab) => void;
   onOpenNeisModal: () => void;
   onOpenTool?: (tool: MiniToolType) => void;
@@ -91,6 +107,9 @@ interface EduDeskOverviewProps {
   onOpenWidgetManager?: () => void;
   clockPrefs?: ClockPreferences;
   onUpdateClockPrefs?: (patch: Partial<ClockPreferences>) => void;
+  neisConfig?: NeisConfig;
+  schoolYear?: string;
+  semester?: '1' | '2';
 }
 
 const WEEKDAY_LABELS: Array<{ idx: WeekdayIndex; label: string }> = [
@@ -150,6 +169,8 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
   dashboardWidgetIds,
   onToggleTask,
   onAddTask,
+  onAddEvent,
+  onDeleteEvent,
   onNavigateTab,
   onOpenNeisModal,
   onOpenTool,
@@ -157,11 +178,49 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
   onOpenWidgetManager,
   clockPrefs = DEFAULT_CLOCK_PREFERENCES,
   onUpdateClockPrefs,
+  neisConfig,
+  schoolYear = '2026',
+  semester = '1',
 }) => {
   const [selectedWeekday, setSelectedWeekday] = useState<WeekdayIndex>(todayWeekday);
   const [newTodoTitle, setNewTodoTitle] = useState('');
+  const [newTodoDate, setNewTodoDate] = useState(() => {
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  });
   const [showQuickTodoInput, setShowQuickTodoInput] = useState(false);
   const { pads: stickyPads } = useStickyMemoPads();
+  const todayDateKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+  const [sheetSchedule, setSheetSchedule] = useState<SheetScheduleData | null>(() =>
+    getCachedScheduleData(0, now)
+  );
+  const [workSyncToday, setWorkSyncToday] = useState<WorkSyncDailySummary>(() =>
+    getWorkSyncDailySummary(new Date())
+  );
+
+  useEffect(() => {
+    let active = true;
+    const baseDate = new Date();
+    void fetchSchoolSheetSchedule(0, { now: baseDate })
+      .then((res) => {
+        if (active) setSheetSchedule(res);
+      })
+      .catch(() => {});
+    const unsubSheet = subscribeScheduleSheetUpdates(() => {
+      const cached = getCachedScheduleData(0, new Date());
+      if (cached) setSheetSchedule(cached);
+    });
+    const refreshWs = () => setWorkSyncToday(getWorkSyncDailySummary(new Date()));
+    refreshWs();
+    const unsubWs = subscribeWorkSyncUpdates(refreshWs);
+    return () => {
+      active = false;
+      unsubSheet();
+      unsubWs();
+    };
+  }, [todayDateKey]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -308,6 +367,9 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
   const handleQuickAddTodo = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTodoTitle.trim()) return;
+    const localToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')}`;
     onAddTask(
       newTodoTitle.trim(),
       role === 'admin'
@@ -315,9 +377,10 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
         : teacherType === 'homeroom'
         ? '담임업무'
         : `${specialistSubject} 전담`,
-      now.toISOString().slice(0, 10)
+      newTodoDate || localToday
     );
     setNewTodoTitle('');
+    setNewTodoDate(localToday);
     setShowQuickTodoInput(false);
   };
 
@@ -337,6 +400,7 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
     const rawIds = Array.isArray(dashboardWidgetIds) ? dashboardWidgetIds : defaultIds;
 
     const visibilityKeyMap: Record<string, keyof DashboardVisibility> = {
+      todaySchedule: 'todaySchedule',
       schedule: 'schedule',
       attendanceNotes: 'attendanceNotes',
       tasks: 'tasks',
@@ -350,6 +414,7 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
       miniTools: 'miniTools',
       weeklyMeal: 'weeklyMeal',
       adminKpi: 'adminKpi',
+      adminTimetable: 'adminTimetable',
       adminSchedule: 'adminSchedule',
       adminStaff: 'adminStaff',
       adminDocs: 'adminDocs',
@@ -379,8 +444,8 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
       } else if (id === 'timetable' && hasTimetableNext) {
         cards.push({ key: 'timetable', span: 4 });
         cards.push({ key: 'todo', span: 4 });
-      } else if (id === 'adminKpi') {
-        cards.push({ key: 'adminKpi', span: 12 });
+      } else if (id === 'adminKpi' || id === 'adminTimetable') {
+        cards.push({ key: id, span: 12 });
       } else if (id === 'board' || id === 'portals' || id === 'adminOps') {
         cards.push({ key: id, span: 6 });
       } else if (id === 'stickyMemo') {
@@ -420,7 +485,22 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
   const renderOverviewCard = (cardKey: string) => {
     switch (cardKey) {
       case 'schedule':
-      case 'adminSchedule':
+      case 'adminSchedule': {
+        const sheetUpcoming = (sheetSchedule?.weekDays ?? [])
+          .filter((d) => !d.isPast && d.events.length > 0)
+          .flatMap((d) =>
+            d.events
+              .filter(
+                (ev) => !normalizedQuery || ev.title.toLowerCase().includes(normalizedQuery)
+              )
+              .map((ev) => ({
+                dayLabel: d.dateLabel,
+                isToday: d.isToday,
+                event: ev,
+              }))
+          )
+          .slice(0, 4);
+
         return (
           <section className="h-full bg-white dark:bg-slate-900 rounded-2xl border border-blue-300/90 dark:border-blue-700/70 shadow-[0_2px_12px_rgba(37,99,235,0.08)] p-5 flex flex-col justify-between min-h-[168px]">
             <div>
@@ -440,13 +520,65 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
                 </button>
               </div>
 
-              <div className="mt-3 text-[15px] font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                {shortKoreanDate}
+              <div className="mt-3 flex items-baseline justify-between gap-2">
+                <span className="text-[15px] font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                  {shortKoreanDate}
+                </span>
+                {sheetSchedule?.weekRangeLabel && (
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                    시트 {sheetSchedule.weekRangeLabel}
+                  </span>
+                )}
               </div>
 
-              {upcomingEvents.length === 0 ? (
+              {sheetSchedule?.focus && (
+                <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300 truncate">
+                  {sheetSchedule.focus}
+                </p>
+              )}
+
+              {sheetUpcoming.length > 0 ? (
+                <ul className="mt-2 space-y-1.5 text-[13px] text-slate-700 dark:text-slate-300">
+                  {sheetUpcoming.map((item, idx) => (
+                    <li key={`${item.dayLabel}-${idx}`} className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            item.isToday ? 'bg-blue-600' : 'bg-slate-400'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">
+                          {item.event.segments.map((seg, sIdx) => (
+                            <span
+                              key={sIdx}
+                              className={`${seg.bold ? 'font-bold' : ''} ${
+                                seg.italic ? 'italic' : ''
+                              } ${seg.strike ? 'line-through' : ''} ${
+                                seg.underline ? 'underline' : ''
+                              } ${seg.color ? 'dark:brightness-125' : ''}`}
+                              style={seg.color ? { color: seg.color } : undefined}
+                            >
+                              {seg.text}
+                            </span>
+                          ))}
+                        </span>
+                      </span>
+                      <span
+                        className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                          item.isToday
+                            ? 'font-semibold text-blue-600 dark:text-blue-400'
+                            : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      >
+                        {item.isToday ? '오늘' : item.dayLabel}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : upcomingEvents.length === 0 ? (
                 <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  등록된 학사일정이 없습니다. NEIS 동기화 또는 일정을 추가해 주세요.
+                  등록된 학사일정이 없습니다. 시트 연동 또는 일정을 추가해 주세요.
                 </p>
               ) : (
                 <ul className="mt-2 space-y-1.5 text-[13px] text-slate-700 dark:text-slate-300">
@@ -474,9 +606,24 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
             </div>
           </section>
         );
+      }
 
       case 'attendanceNotes':
-      case 'adminStaff':
+      case 'adminStaff': {
+        const useWs = workSyncToday.activeEvents.length > 0 || workSyncToday.totalStaff > 0;
+        const dispTrip = useWs ? workSyncToday.tripCount : leaveSummary.trip;
+        const dispAnnual = useWs ? workSyncToday.annualCount : leaveSummary.annual;
+        const dispSick = useWs ? workSyncToday.sickCount : leaveSummary.sick;
+        const wsItems = workSyncToday.activeEvents
+          .filter(
+            (ev) =>
+              !normalizedQuery ||
+              ev.name.toLowerCase().includes(normalizedQuery) ||
+              ev.type.toLowerCase().includes(normalizedQuery) ||
+              ev.details.toLowerCase().includes(normalizedQuery)
+          )
+          .slice(0, 3);
+
         return (
           <section className="h-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/85 dark:border-slate-800 shadow-[0_2px_8px_rgba(15,23,42,0.04)] p-5 flex flex-col justify-between min-h-[168px]">
             <div>
@@ -497,23 +644,59 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
               </div>
 
               <div className="mt-3 flex items-center flex-wrap gap-x-2 gap-y-1 text-[14px] font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                <span>출장 {leaveSummary.trip}명</span>
+                <span>출장 {dispTrip}명</span>
                 <span aria-hidden="true" className="text-slate-300 dark:text-slate-700 font-normal">|</span>
-                <span>연가 {leaveSummary.annual}명</span>
+                <span>연가 {dispAnnual}명</span>
                 <span aria-hidden="true" className="text-slate-300 dark:text-slate-700 font-normal">|</span>
-                <span>병가 {leaveSummary.sick}명</span>
+                <span>병가 {dispSick}명</span>
+                {workSyncToday.totalStaff > 0 && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-300 dark:text-slate-700 font-normal">|</span>
+                    <span className="text-emerald-700 dark:text-emerald-400 text-[12px]">
+                      출근 {workSyncToday.presentCount}/{workSyncToday.totalStaff}
+                    </span>
+                  </>
+                )}
               </div>
 
-              {leaveSummary.list.length > 0 ? (
+              {wsItems.length > 0 ? (
                 <ul className="mt-2 space-y-1.5 text-[13px] text-slate-700 dark:text-slate-300">
-                  {leaveSummary.list.map((rec) => (
-                    <li key={rec.id} className="flex items-center gap-2 truncate">
-                      <span className="w-1 h-1 rounded-full bg-slate-400 shrink-0" aria-hidden="true" />
-                      <span className="truncate">
-                        {rec.staffName} ({rec.leaveType})
+                  {wsItems.map((ev) => (
+                    <li key={ev.id} className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          {ev.name} ({ev.originalStatus || ev.type})
+                        </span>
+                      </span>
+                      <span className="text-[11px] text-slate-400 dark:text-slate-500 truncate max-w-[96px]">
+                        {ev.tripPlace || ev.details || '오늘'}
                       </span>
                     </li>
                   ))}
+                </ul>
+              ) : leaveSummary.list.length > 0 ? (
+                <ul className="mt-2 space-y-1.5 text-[13px] text-slate-700 dark:text-slate-300">
+                  {leaveSummary.list.map((rec) => {
+                    const shortDate = rec.date
+                      ? `${parseInt(rec.date.slice(5, 7), 10)}.${parseInt(rec.date.slice(8, 10), 10)}`
+                      : '';
+                    return (
+                      <li key={rec.id} className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span className="w-1 h-1 rounded-full bg-slate-400 shrink-0" aria-hidden="true" />
+                          <span className="truncate">
+                            {rec.staffName} ({rec.leaveType})
+                          </span>
+                        </span>
+                        {shortDate && (
+                          <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+                            {shortDate}
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : role === 'homeroom' && attendanceSummary.total > 0 ? (
                 <div className="mt-2.5 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
@@ -536,6 +719,7 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
             </div>
           </section>
         );
+      }
 
       case 'docs':
       case 'adminDocs':
@@ -737,19 +921,33 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
               </div>
 
               {showQuickTodoInput && (
-                <form onSubmit={handleQuickAddTodo} className="mt-3 flex items-center gap-1.5">
-                  <input
-                    value={newTodoTitle}
-                    onChange={(e) => setNewTodoTitle(e.target.value)}
-                    placeholder="할 일 입력 후 Enter"
-                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
-                  />
-                  <button
-                    type="submit"
-                    className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 shrink-0"
-                  >
-                    추가
-                  </button>
+                <form onSubmit={handleQuickAddTodo} className="mt-3 space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      value={newTodoTitle}
+                      onChange={(e) => setNewTodoTitle(e.target.value)}
+                      placeholder="할 일 입력 후 Enter"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 shrink-0"
+                    >
+                      추가
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                      마감일
+                    </span>
+                    <input
+                      type="date"
+                      value={newTodoDate}
+                      onChange={(e) => setNewTodoDate(e.target.value)}
+                      aria-label="할 일 마감 날짜"
+                      className="px-2 py-1 text-[11px] font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
                 </form>
               )}
 
@@ -766,34 +964,58 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
                 </div>
               ) : (
                 <ul className="mt-3 space-y-2.5">
-                  {todoItems.map((task) => (
-                    <li key={task.id}>
-                      <button
-                        type="button"
-                        onClick={() => onToggleTask(task.id)}
-                        className="w-full flex items-center gap-2.5 text-left group"
-                      >
-                        <span
-                          className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
-                            task.completed
-                              ? 'bg-blue-600 border-blue-600 text-white'
-                              : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 group-hover:border-blue-500'
-                          }`}
+                  {todoItems.map((task) => {
+                    const localToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+                      2,
+                      '0'
+                    )}-${String(now.getDate()).padStart(2, '0')}`;
+                    const isTodayDue = task.dueDate === localToday;
+                    const isOverdue = !task.completed && task.dueDate < localToday;
+                    const shortDue = task.dueDate ? task.dueDate.slice(5).replace('-', '.') : '';
+                    return (
+                      <li key={task.id}>
+                        <button
+                          type="button"
+                          onClick={() => onToggleTask(task.id)}
+                          className="w-full flex items-center gap-2.5 text-left group"
                         >
-                          {task.completed && <Check className="w-3 h-3 stroke-[2.75]" />}
-                        </span>
-                        <span
-                          className={`text-[13px] truncate transition-colors ${
-                            task.completed
-                              ? 'text-slate-400 dark:text-slate-500 line-through'
-                              : 'text-slate-800 dark:text-slate-200 font-medium group-hover:text-blue-600 dark:group-hover:text-blue-400'
-                          }`}
-                        >
-                          {task.title}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
+                          <span
+                            className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                              task.completed
+                                ? 'bg-blue-600 border-blue-600 text-white'
+                                : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 group-hover:border-blue-500'
+                            }`}
+                          >
+                            {task.completed && <Check className="w-3 h-3 stroke-[2.75]" />}
+                          </span>
+                          <span
+                            className={`flex-1 min-w-0 text-[13px] truncate transition-colors ${
+                              task.completed
+                                ? 'text-slate-400 dark:text-slate-500 line-through'
+                                : 'text-slate-800 dark:text-slate-200 font-medium group-hover:text-blue-600 dark:group-hover:text-blue-400'
+                            }`}
+                          >
+                            {task.title}
+                          </span>
+                          {shortDue && (
+                            <span
+                              className={`text-[10px] font-mono tabular-nums shrink-0 px-1.5 py-0.5 rounded ${
+                                task.completed
+                                  ? 'text-slate-400 dark:text-slate-500'
+                                  : isOverdue
+                                  ? 'bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-400 font-semibold'
+                                  : isTodayDue
+                                  ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 font-semibold'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {isTodayDue ? '오늘' : shortDue}
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>
@@ -1017,7 +1239,10 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-100 dark:border-slate-800">
                 <div className="text-slate-500 dark:text-slate-400">오늘 복무 인원</div>
                 <div className="text-lg font-bold text-slate-900 dark:text-slate-100 mt-0.5 tabular-nums">
-                  {staffLeaves.length}명
+                  {workSyncToday.activeEvents.length > 0
+                    ? workSyncToday.activeEvents.length
+                    : staffLeaves.length}
+                  명
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-100 dark:border-slate-800">
@@ -1041,6 +1266,33 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
             </div>
           </section>
         );
+
+      case 'todaySchedule':
+        return (
+          <TodayScheduleWidgetCard
+            now={now}
+            events={events}
+            tasks={tasks}
+            onAddEvent={onAddEvent}
+            onDeleteEvent={onDeleteEvent}
+            onToggleTask={onToggleTask}
+            compact
+          />
+        );
+
+      case 'adminTimetable':
+        return neisConfig ? (
+          <SchoolWideTimetableCard
+            neisConfig={neisConfig}
+            schoolYear={schoolYear}
+            semester={semester}
+            now={now}
+            activePeriod={activePeriod}
+            hasSchoolConfigured={hasSchoolConfigured}
+            onOpenNeisModal={onOpenNeisModal}
+            compact
+          />
+        ) : null;
 
       case 'board':
         return (

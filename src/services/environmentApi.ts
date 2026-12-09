@@ -748,3 +748,275 @@ export async function fetchNeisWeekSchedule(config: NeisConfig): Promise<Calenda
 
   return events;
 }
+
+export interface SchoolClassDailyTimetable {
+  grade: string;
+  classNm: string;
+  label: string; // e.g. "5-1"
+  periods: Record<number, string>; // 1..6 -> subject name
+}
+
+export interface SchoolWideDailyTimetableResult {
+  requestedDate: string; // YYYY-MM-DD
+  resolvedDate: string; // YYYY-MM-DD (actual NEIS date fetched)
+  fallbackNotice?: string;
+  schoolName: string;
+  grades: string[];
+  classes: SchoolClassDailyTimetable[];
+  fetchedAt: string;
+}
+
+const schoolWideTimetableCache = new Map<
+  string,
+  { timestamp: number; data: SchoolWideDailyTimetableResult }
+>();
+
+function formatDateCompact(dateIso: string): string {
+  return dateIso.replace(/-/g, '').slice(0, 8);
+}
+
+function shiftIsoDate(dateIso: string, deltaDays: number): string {
+  const [y, m, d] = dateIso.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, (d || 1) + deltaDays);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+    dt.getDate()
+  ).padStart(2, '0')}`;
+}
+
+async function fetchSchoolWideForExactDate(
+  config: NeisConfig,
+  dateIso: string,
+  classStructure: Record<string, string[]>,
+  schoolYear?: string,
+  semester?: '1' | '2'
+): Promise<SchoolClassDailyTimetable[]> {
+  const ymd = formatDateCompact(dateIso);
+  const classPairs: Array<{ grade: string; classNm: string }> = [];
+  const sortedGrades = Object.keys(classStructure).sort((a, b) =>
+    a.localeCompare(b, 'ko', { numeric: true })
+  );
+
+  for (const g of sortedGrades) {
+    for (const c of classStructure[g] || []) {
+      classPairs.push({ grade: g, classNm: c });
+    }
+  }
+
+  // Fast path: when a registered NEIS API key exists, fetch all classes in one call
+  if (REGISTERED_NEIS_API_KEY.trim()) {
+    try {
+      const params = new URLSearchParams({
+        Type: 'json',
+        pIndex: '1',
+        pSize: '1000',
+        ATPT_OFCDC_SC_CODE: config.officeCode.trim().toUpperCase(),
+        SD_SCHUL_CODE: config.schoolCode.trim(),
+        ALL_TI_YMD: ymd,
+        KEY: REGISTERED_NEIS_API_KEY.trim(),
+      });
+      if (schoolYear) params.set('AY', schoolYear);
+      if (semester) params.set('SEM', semester);
+
+      const res = await fetch(`https://open.neis.go.kr/hub/elsTimetable?${params.toString()}`);
+      if (res.ok) {
+        const data = await res.json();
+        const rows: Array<Record<string, string>> = data?.elsTimetable?.[1]?.row ?? [];
+        if (rows.length > 0) {
+          const map = new Map<string, SchoolClassDailyTimetable>();
+          classPairs.forEach(({ grade, classNm }) => {
+            const key = `${grade}-${classNm}`;
+            map.set(key, { grade, classNm, label: key, periods: {} });
+          });
+          rows.forEach((r) => {
+            const g = (r.GRADE || '').trim();
+            const c = (r.CLASS_NM || '').trim();
+            const p = parseInt(r.PERIO, 10);
+            if (!g || !c || Number.isNaN(p) || p < 1 || p > 7) return;
+            const key = `${g}-${c}`;
+            const entry = map.get(key) ?? { grade: g, classNm: c, label: key, periods: {} };
+            entry.periods[p] = (r.ITRT_CNTNT || '').replace(/\*/g, '').trim();
+            map.set(key, entry);
+          });
+          return Array.from(map.values()).sort(
+            (a, b) =>
+              a.grade.localeCompare(b.grade, 'ko', { numeric: true }) ||
+              a.classNm.localeCompare(b.classNm, 'ko', { numeric: true })
+          );
+        }
+      }
+    } catch {
+      // Fall through to per-class fetch
+    }
+  }
+
+  // Public sample mode (or fallback): fetch per class with bounded concurrency (6 at a time)
+  const results: SchoolClassDailyTimetable[] = [];
+  const BATCH_SIZE = 6;
+
+  for (let i = 0; i < classPairs.length; i += BATCH_SIZE) {
+    const batch = classPairs.slice(i, i + BATCH_SIZE);
+    const batchOut = await Promise.all(
+      batch.map(async ({ grade, classNm }) => {
+        const rows = await fetchNeisSingleDayTimetableRows(
+          config,
+          ymd,
+          grade,
+          classNm,
+          schoolYear,
+          semester
+        );
+        const periods: Record<number, string> = {};
+        rows.forEach((r) => {
+          const p = parseInt(r.PERIO, 10);
+          if (Number.isNaN(p) || p < 1 || p > 7) return;
+          const subj = (r.ITRT_CNTNT || '').replace(/\*/g, '').trim();
+          if (subj) periods[p] = subj;
+        });
+        return {
+          grade,
+          classNm,
+          label: `${grade}-${classNm}`,
+          periods,
+        };
+      })
+    );
+    results.push(...batchOut);
+  }
+
+  return results;
+}
+
+/**
+ * Fetches school-wide daily timetable across all grades and classes from NEIS Open API.
+ * Includes weekend/unregistered-year fallback so administrators always see real school data with clear date badges.
+ */
+export async function fetchNeisSchoolWideDailyTimetable(
+  config: NeisConfig,
+  dateIso: string,
+  schoolYear?: string,
+  semester?: '1' | '2',
+  forceRefresh = false
+): Promise<SchoolWideDailyTimetableResult> {
+  const officeCode = config.officeCode.trim().toUpperCase();
+  const schoolCode = config.schoolCode.trim();
+  const cacheKey = `${officeCode}_${schoolCode}_${dateIso}`;
+
+  if (!forceRefresh) {
+    const cached = schoolWideTimetableCache.get(cacheKey);
+    if (cached && Date.now() - cached.timestamp < 10 * 60 * 1000) {
+      return cached.data;
+    }
+  }
+
+  const fetchedAt = new Date().toLocaleTimeString('ko-KR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+
+  if (!officeCode || !schoolCode) {
+    return {
+      requestedDate: dateIso,
+      resolvedDate: dateIso,
+      schoolName: config.schoolName || '',
+      grades: [],
+      classes: [],
+      fetchedAt,
+    };
+  }
+
+  const targetYear = schoolYear || dateIso.slice(0, 4);
+  const classStructure = await fetchNeisClassStructure(officeCode, schoolCode, targetYear);
+  const grades = Object.keys(classStructure).sort((a, b) =>
+    a.localeCompare(b, 'ko', { numeric: true })
+  );
+
+  if (grades.length === 0) {
+    return {
+      requestedDate: dateIso,
+      resolvedDate: dateIso,
+      schoolName: config.schoolName,
+      grades: [],
+      classes: [],
+      fetchedAt,
+    };
+  }
+
+  const hasAnyPeriods = (list: SchoolClassDailyTimetable[]) =>
+    list.some((cls) => Object.keys(cls.periods).length > 0);
+
+  // 1. Try exact requested date
+  let resolvedDate = dateIso;
+  let fallbackNotice: string | undefined;
+  let classes = await fetchSchoolWideForExactDate(
+    config,
+    dateIso,
+    classStructure,
+    targetYear,
+    semester
+  );
+
+  // 2. If weekend and empty, try preceding Friday
+  if (!hasAnyPeriods(classes)) {
+    const [y, m, d] = dateIso.split('-').map(Number);
+    const dow = new Date(y, (m || 1) - 1, d || 1).getDay();
+    if (dow === 0 || dow === 6) {
+      const friDate = shiftIsoDate(dateIso, dow === 6 ? -1 : -2);
+      const friClasses = await fetchSchoolWideForExactDate(
+        config,
+        friDate,
+        classStructure,
+        targetYear,
+        semester
+      );
+      if (hasAnyPeriods(friClasses)) {
+        classes = friClasses;
+        resolvedDate = friDate;
+        fallbackNotice = `주말로 인해 직전 등교일(${friDate}) 시간표를 표시 중`;
+      }
+    }
+  }
+
+  // 3. If requested year >= 2026 has no NEIS timetable yet, try corresponding weekday in previous year (2025)
+  if (!hasAnyPeriods(classes) && parseInt(dateIso.slice(0, 4), 10) >= 2026) {
+    const [y, m, d] = dateIso.split('-').map(Number);
+    const reqDt = new Date(y, (m || 1) - 1, d || 1);
+    const prevYr = y - 1;
+    const prevBase = new Date(prevYr, (m || 1) - 1, d || 1);
+    // Align weekday to match the requested weekday (or Friday if weekend)
+    const desiredDow = reqDt.getDay() === 0 || reqDt.getDay() === 6 ? 5 : reqDt.getDay();
+    const diffDow = desiredDow - prevBase.getDay();
+    prevBase.setDate(prevBase.getDate() + diffDow);
+    const prevDateIso = `${prevBase.getFullYear()}-${String(prevBase.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(prevBase.getDate()).padStart(2, '0')}`;
+
+    const prevClasses = await fetchSchoolWideForExactDate(
+      config,
+      prevDateIso,
+      classStructure,
+      String(prevYr),
+      semester
+    );
+    if (hasAnyPeriods(prevClasses)) {
+      classes = prevClasses;
+      resolvedDate = prevDateIso;
+      fallbackNotice = `${dateIso} NEIS 미등록으로 전년 동일 요일(${prevDateIso}) 기준 표시`;
+    }
+  }
+
+  const data: SchoolWideDailyTimetableResult = {
+    requestedDate: dateIso,
+    resolvedDate,
+    fallbackNotice,
+    schoolName: config.schoolName,
+    grades,
+    classes,
+    fetchedAt,
+  };
+
+  schoolWideTimetableCache.set(cacheKey, { timestamp: Date.now(), data });
+  return data;
+}
+

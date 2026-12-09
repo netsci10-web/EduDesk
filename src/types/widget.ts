@@ -55,6 +55,11 @@ export interface StudentNote {
   resolved: boolean;
 }
 
+export interface StudentGuardian {
+  name: string;
+  phone: string;
+}
+
 export interface Student {
   number: number;
   name: string;
@@ -63,7 +68,11 @@ export interface Student {
   gender?: '남' | '여' | '';
   birthDate?: string;
   studentPhone?: string;
+  address?: string;
+  parentName?: string;
   parentPhone?: string;
+  guardians?: StudentGuardian[];
+  schoolSiblings?: string;
   memo?: string;
 }
 
@@ -97,6 +106,8 @@ export interface AdminTask {
 
 export interface StaffLeaveRecord {
   id: string;
+  date?: string; // YYYY-MM-DD (시작 날짜)
+  endDate?: string; // YYYY-MM-DD (종료 날짜, 당일이면 생략/동일)
   staffName: string;
   roleTitle: string;
   leaveType: '출장' | '연가' | '병가' | '공가';
@@ -274,6 +285,7 @@ export interface StickyMemoItem {
   id: string;
   title: string;
   content: string;
+  contentHtml?: string;
   paperColor: StickyNotePaperColor;
   inkColor: StickyNoteInkColor;
   pinned?: boolean;
@@ -288,6 +300,7 @@ export interface DashboardVisibility {
   timetable: boolean;
   dailySchedule: boolean;
   miniTools: boolean;
+  todaySchedule: boolean;
   schedule: boolean;
   board: boolean;
   meal: boolean;
@@ -297,6 +310,7 @@ export interface DashboardVisibility {
   portals: boolean;
   // Admin cards
   adminKpi: boolean;
+  adminTimetable: boolean;
   adminSchedule: boolean;
   adminStaff: boolean;
   adminDocs: boolean;
@@ -309,6 +323,7 @@ export type HomeroomWidgetId =
   | 'timetable'
   | 'dailySchedule'
   | 'miniTools'
+  | 'todaySchedule'
   | 'schedule'
   | 'board'
   | 'meal'
@@ -319,11 +334,13 @@ export type HomeroomWidgetId =
 
 export type AdminWidgetId =
   | 'adminKpi'
+  | 'adminTimetable'
   | 'clock'
   | 'stickyMemo'
   | 'dailySchedule'
   | 'board'
   | 'weeklyMeal'
+  | 'todaySchedule'
   | 'adminSchedule'
   | 'adminStaff'
   | 'adminDocs'

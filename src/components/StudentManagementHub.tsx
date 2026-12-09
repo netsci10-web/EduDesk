@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
   ArrowUpDown,
   Check,
@@ -10,11 +11,11 @@ import {
   KeyRound,
   Lock,
   Plus,
+  Save,
   Search,
-  Settings,
   Square,
+  Table2,
   Trash2,
-  Unlock,
   Upload,
   UserPlus,
   Users,
@@ -28,6 +29,7 @@ import {
 import type {
   AttendanceStatus,
   Student,
+  StudentGuardian,
   StudentNote,
   StudentNoteCategory,
 } from '../types/widget';
@@ -63,51 +65,261 @@ function parseAllergyNumbers(raw: string): number[] {
   ).sort((a, b) => a - b);
 }
 
-function parseBulkRosterLines(rawText: string, startNumber: number): Student[] {
-  const lines = rawText
+const MAX_GUARDIANS_PER_STUDENT = 6;
+
+function getStudentGuardians(s: Student): StudentGuardian[] {
+  if (Array.isArray(s.guardians) && s.guardians.length > 0) {
+    return s.guardians;
+  }
+  const name = (s.parentName || '').trim();
+  const phone = (s.parentPhone || '').trim();
+  if (name || phone) {
+    return [{ name, phone }];
+  }
+  return [];
+}
+
+function normalizeGuardians(list: StudentGuardian[]): StudentGuardian[] {
+  return list
+    .map((g) => ({
+      name: g.name.trim(),
+      phone: g.phone.trim(),
+    }))
+    .filter((g) => g.name.length > 0 || g.phone.length > 0)
+    .slice(0, MAX_GUARDIANS_PER_STUDENT);
+}
+
+function parseExtraGuardiansCell(raw: string): StudentGuardian[] {
+  if (!raw.trim()) return [];
+  return raw
+    .split(/[\/;|]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const colonIdx = part.indexOf(':');
+      if (colonIdx >= 0) {
+        return {
+          name: part.slice(0, colonIdx).trim(),
+          phone: part.slice(colonIdx + 1).trim(),
+        };
+      }
+      const phoneMatch = part.match(/(01[016789]-?\d{3,4}-?\d{4}|\d{2,3}-\d{3,4}-\d{4})/);
+      if (phoneMatch) {
+        const phone = phoneMatch[0].trim();
+        const name = part.replace(phoneMatch[0], '').replace(/[()]/g, '').trim();
+        return { name, phone };
+      }
+      return { name: part, phone: '' };
+    })
+    .filter((g) => g.name.length > 0 || g.phone.length > 0);
+}
+
+function normalizeGenderToken(token: string): '남' | '여' | '' {
+  const t = token.trim().toUpperCase();
+  if (t === '남' || t === '남자' || t === '남성' || t === 'M' || t === 'MALE') return '남';
+  if (t === '여' || t === '여자' || t === '여성' || t === 'F' || t === 'FEMALE') return '여';
+  return '';
+}
+
+function splitDelimitedLine(line: string, delimiter: ',' | '\t'): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+interface ParsedRosterResult {
+  students: Student[];
+  detectedGrade?: string;
+  detectedClass?: string;
+}
+
+function parseRosterTable(rawText: string, startNumber: number): ParsedRosterResult {
+  const cleanedRaw = rawText.replace(/^\uFEFF/, '');
+  const lines = cleanedRaw
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
 
-  if (lines.length === 0) return [];
+  if (lines.length === 0) return { students: [] };
 
-  // If a single line has comma-separated simple names without tabs (e.g. "김민준, 이서연, 박지호")
+  // Single-line comma-separated simple names without tabs (e.g. "김민준, 이서연, 박지호")
   if (
     lines.length === 1 &&
     !lines[0].includes('\t') &&
     lines[0].split(',').length >= 2 &&
-    !/\d{2,3}-\d{3,4}-\d{4}/.test(lines[0])
+    !/\d{2,3}-\d{3,4}-\d{4}/.test(lines[0]) &&
+    !/^(학년|번호|출석번호|학번|성명|이름)/.test(lines[0]) &&
+    !/^\d{1,2}\s*,\s*\d{1,2}\s*,\s*\d{1,2}\s*,/.test(lines[0])
   ) {
     const names = lines[0]
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    return names.map((name, idx) => ({
-      number: startNumber + idx,
-      name,
-      gender: '',
-      attendance: '출석',
-      allergies: [],
-      parentPhone: '',
-      studentPhone: '',
-      memo: '',
-    }));
+    return {
+      students: names.map((name, idx) => ({
+        number: startNumber + idx,
+        name,
+        gender: '',
+        attendance: '출석',
+        allergies: [],
+        parentName: '',
+        parentPhone: '',
+        studentPhone: '',
+        memo: '',
+      })),
+    };
   }
+
+  const rows: string[][] = lines.map((line) => {
+    if (line.includes('\t')) return splitDelimitedLine(line, '\t');
+    if (line.includes(',')) return splitDelimitedLine(line, ',');
+    return line.split(/\s+/).map((p) => p.trim());
+  });
+
+  // Detect header row (e.g. NEIS: "학년,반,번호,성명,성별,비고" or exported EduDesk CSV)
+  const firstRow = rows[0] ?? [];
+  const normalizedHeaders = firstRow.map((h) => h.replace(/\s+/g, '').replace(/^\uFEFF/, ''));
+  const hasHeader = normalizedHeaders.some((h) =>
+    /^(학년|반|학급|번호|출석번호|학번|성명|이름|학생명|성별|생년월일|생일|비고|메모|보호자명|보호자|학부모명|보호자연락처|학생연락처|주소|집주소|거주지|형제자매|본교형제자매|본교재학생형제자매|재학생형제자매)$/.test(h)
+  );
 
   const parsed: Student[] = [];
   let nextAutoNum = startNumber;
+  let detectedGrade: string | undefined;
+  let detectedClass: string | undefined;
 
-  for (const line of lines) {
-    // Skip header line if pasted from Excel/CSV
-    if (/^(번호|출석번호|학번)\s*[,\t\s]/.test(line)) continue;
+  if (hasHeader) {
+    const findCol = (regex: RegExp) => normalizedHeaders.findIndex((h) => regex.test(h));
+    const gradeCol = findCol(/^학년$/);
+    const classCol = findCol(/^(반|학급)$/);
+    const numCol = findCol(/^(번호|출석번호|학번)$/);
+    const nameCol = findCol(/^(성명|이름|학생명|학생이름)$/);
+    const genderCol = findCol(/^성별$/);
+    const birthDateCol = findCol(/^(생년월일|생일)$/);
+    const attendanceCol = findCol(/^(출결|오늘출결)$/);
+    const parentNameCol = findCol(/^(보호자명|보호자성명|보호자1|보호자1명|보호자|학부모명|학부모성명|학부모)$/);
+    const parentPhoneCol = findCol(/^(보호자연락처|보호자1연락처|학부모연락처|연락처|비상연락처)$/);
+    const parent2NameCol = findCol(/^(보호자2|보호자2명|보호자2성명|보조보호자명)$/);
+    const parent2PhoneCol = findCol(/^(보호자2연락처|보조보호자연락처|비상연락처2)$/);
+    const extraGuardiansCol = findCol(/^(추가보호자|추가보호자연락처|기타보호자)$/);
+    const studentPhoneCol = findCol(/^(학생연락처|전화번호|휴대전화)$/);
+    const addressCol = findCol(/^(주소|집주소|거주지)$/);
+    const allergyCol = findCol(/(알레르기)/);
+    const schoolSiblingsCol = findCol(/^(본교재학생형제자매|본교형제자매|재학생형제자매|형제자매|형제)$/);
+    const memoCol = findCol(/^(비고|메모|특이사항|1인1역|비고\(1인1역\))$/);
 
-    const parts = line.includes('\t')
-      ? line.split('\t').map((p) => p.trim())
-      : line.includes(',')
-      ? line.split(',').map((p) => p.trim())
-      : line.split(/\s+/).map((p) => p.trim());
+    for (let r = 1; r < rows.length; r++) {
+      const cols = rows[r];
+      if (!cols || cols.every((c) => !c)) continue;
 
-    if (parts.length === 0) continue;
+      if (gradeCol >= 0 && cols[gradeCol] && !detectedGrade) {
+        detectedGrade = cols[gradeCol].replace(/[^0-9]/g, '') || cols[gradeCol];
+      }
+      if (classCol >= 0 && cols[classCol] && !detectedClass) {
+        detectedClass = cols[classCol].replace(/[^0-9]/g, '') || cols[classCol];
+      }
+
+      const rawName = nameCol >= 0 ? cols[nameCol] || '' : '';
+      if (!rawName.trim()) continue;
+
+      const rawNum = numCol >= 0 ? parseInt((cols[numCol] || '').replace(/[^0-9]/g, ''), 10) : NaN;
+      const num = !Number.isNaN(rawNum) && rawNum >= 1 ? rawNum : nextAutoNum;
+      const gender = genderCol >= 0 ? normalizeGenderToken(cols[genderCol] || '') : '';
+      const birthDate = birthDateCol >= 0 ? (cols[birthDateCol] || '').trim() : '';
+      const rawAtt = attendanceCol >= 0 ? (cols[attendanceCol] || '').trim() : '';
+      const attendance: AttendanceStatus =
+        rawAtt === '결석' || rawAtt === '지각' || rawAtt === '조퇴' ? rawAtt : '출석';
+      const parentName = parentNameCol >= 0 ? (cols[parentNameCol] || '').trim() : '';
+      const parentPhone = parentPhoneCol >= 0 ? (cols[parentPhoneCol] || '').trim() : '';
+      const parent2Name = parent2NameCol >= 0 ? (cols[parent2NameCol] || '').trim() : '';
+      const parent2Phone = parent2PhoneCol >= 0 ? (cols[parent2PhoneCol] || '').trim() : '';
+      const extraGuardians =
+        extraGuardiansCol >= 0 ? parseExtraGuardiansCell(cols[extraGuardiansCol] || '') : [];
+      const guardians = normalizeGuardians([
+        { name: parentName, phone: parentPhone },
+        { name: parent2Name, phone: parent2Phone },
+        ...extraGuardians,
+      ]);
+      const studentPhone = studentPhoneCol >= 0 ? (cols[studentPhoneCol] || '').trim() : '';
+      const address = addressCol >= 0 ? (cols[addressCol] || '').trim() : '';
+      const allergies = allergyCol >= 0 ? parseAllergyNumbers(cols[allergyCol] || '') : [];
+      const schoolSiblings =
+        schoolSiblingsCol >= 0 ? (cols[schoolSiblingsCol] || '').trim() : '';
+      const memo = memoCol >= 0 ? (cols[memoCol] || '').trim() : '';
+
+      parsed.push({
+        number: num,
+        name: rawName.trim(),
+        gender,
+        birthDate,
+        attendance,
+        allergies,
+        parentName: guardians[0]?.name || '',
+        parentPhone: guardians[0]?.phone || '',
+        guardians,
+        studentPhone,
+        address,
+        schoolSiblings,
+        memo,
+      });
+      nextAutoNum = Math.max(nextAutoNum, num) + 1;
+    }
+
+    return { students: parsed, detectedGrade, detectedClass };
+  }
+
+  // Headerless parsing (supports NEIS pasted rows "5,1,1,강지윤,여성," AND standard "1,강지윤,여,...")
+  for (const parts of rows) {
+    if (parts.length === 0 || parts.every((p) => !p)) continue;
+
+    // NEIS 6-column format without header: [학년, 반, 번호, 성명, 성별, 비고]
+    if (
+      parts.length >= 4 &&
+      /^\d{1,2}$/.test(parts[0]) &&
+      /^\d{1,2}$/.test(parts[1]) &&
+      /^\d{1,3}$/.test(parts[2]) &&
+      !/^\d+$/.test(parts[3])
+    ) {
+      if (!detectedGrade) detectedGrade = parts[0];
+      if (!detectedClass) detectedClass = parts[1];
+      const num = parseInt(parts[2], 10);
+      const name = parts[3].trim();
+      const gender = parts[4] ? normalizeGenderToken(parts[4]) : '';
+      const memo = parts.slice(5).filter(Boolean).join(' ').trim();
+      if (name) {
+        parsed.push({
+          number: num,
+          name,
+          gender,
+          attendance: '출석',
+          allergies: [],
+          parentName: '',
+          parentPhone: '',
+          studentPhone: '',
+          memo,
+        });
+        nextAutoNum = Math.max(nextAutoNum, num) + 1;
+      }
+      continue;
+    }
 
     let idx = 0;
     let num = nextAutoNum;
@@ -116,11 +328,12 @@ function parseBulkRosterLines(rawText: string, startNumber: number): Student[] {
       idx = 1;
     }
 
-    const name = parts[idx] || '';
+    const name = (parts[idx] || '').trim();
     if (!name) continue;
     idx++;
 
     let gender: '남' | '여' | '' = '';
+    let birthDate = '';
     let parentPhone = '';
     let studentPhone = '';
     let allergies: number[] = [];
@@ -129,10 +342,11 @@ function parseBulkRosterLines(rawText: string, startNumber: number): Student[] {
     for (; idx < parts.length; idx++) {
       const token = parts[idx];
       if (!token) continue;
-      if (token === '남' || token === '남자' || token === 'M') {
-        gender = '남';
-      } else if (token === '여' || token === '여자' || token === 'F') {
-        gender = '여';
+      const g = normalizeGenderToken(token);
+      if (g) {
+        gender = g;
+      } else if (!birthDate && /^\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}$/.test(token)) {
+        birthDate = token;
       } else if (/^01[016789]-?\d{3,4}-?\d{4}$/.test(token)) {
         if (!parentPhone) parentPhone = token;
         else if (!studentPhone) studentPhone = token;
@@ -148,16 +362,19 @@ function parseBulkRosterLines(rawText: string, startNumber: number): Student[] {
       number: num,
       name,
       gender,
+      birthDate,
       attendance: '출석',
       allergies,
+      parentName: '',
       parentPhone,
+      guardians: parentPhone ? [{ name: '', phone: parentPhone }] : [],
       studentPhone,
       memo: memoTokens.join(' '),
     });
     nextAutoNum = Math.max(nextAutoNum, num) + 1;
   }
 
-  return parsed;
+  return { students: parsed, detectedGrade, detectedClass };
 }
 
 export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
@@ -166,9 +383,7 @@ export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
   classNm,
   students,
   onSaveRoster,
-  onUpdateStudent,
   onDeleteStudent,
-  onCycleAttendance,
   studentNotes,
   onAddStudentNote,
   onToggleNoteResolved,
@@ -188,7 +403,6 @@ export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
   // Roster UI state
   const [activeSubTab, setActiveSubTab] = useState<'roster' | 'bulk' | 'notes'>('roster');
   const [searchQuery, setSearchQuery] = useState('');
-  const [attendanceFilter, setAttendanceFilter] = useState<'전체' | AttendanceStatus>('전체');
 
   // Single student quick add state
   const nextStudentNumber = useMemo(
@@ -198,25 +412,35 @@ export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
   const [newNumber, setNewNumber] = useState<string>('');
   const [newName, setNewName] = useState('');
   const [newGender, setNewGender] = useState<'남' | '여' | ''>('');
-  const [newParentPhone, setNewParentPhone] = useState('');
+  const [newBirthDate, setNewBirthDate] = useState('');
+  const [newStudentPhone, setNewStudentPhone] = useState('');
+  const [newAddress, setNewAddress] = useState('');
+  const [newGuardians, setNewGuardians] = useState<StudentGuardian[]>([{ name: '', phone: '' }]);
   const [newAllergies, setNewAllergies] = useState('');
+  const [newSchoolSiblings, setNewSchoolSiblings] = useState('');
   const [newMemo, setNewMemo] = useState('');
 
-  // Inline row edit state
-  const [editingNumber, setEditingNumber] = useState<number | null>(null);
-  const [editDraft, setEditDraft] = useState<{
-    number: number;
+  // Bulk Grid Edit (전체 명렬표 한꺼번에 입력·편집) state
+  interface BulkGridRowDraft {
+    key: string;
+    number: string;
     name: string;
     gender: '남' | '여' | '';
-    parentPhone: string;
+    birthDate: string;
+    attendance: AttendanceStatus;
+    guardians: StudentGuardian[];
     studentPhone: string;
+    address: string;
     allergiesText: string;
+    schoolSiblings: string;
     memo: string;
-  } | null>(null);
+  }
+  const [bulkGridEditMode, setBulkGridEditMode] = useState(false);
+  const [bulkGridRows, setBulkGridRows] = useState<BulkGridRowDraft[]>([]);
 
   // Bulk roster paste state
   const [bulkText, setBulkText] = useState('');
-  const [bulkMode, setBulkMode] = useState<'append' | 'replace'>('append');
+  const [bulkMode, setBulkMode] = useState<'append' | 'replace'>('replace');
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -268,21 +492,187 @@ export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
     return [...students]
       .sort((a, b) => a.number - b.number)
       .filter((s) => {
-        if (attendanceFilter !== '전체' && s.attendance !== attendanceFilter) return false;
         if (!q) return true;
+        const guardians = getStudentGuardians(s);
         return (
           s.name.toLowerCase().includes(q) ||
           String(s.number).includes(q) ||
+          (s.birthDate || '').toLowerCase().includes(q) ||
+          (s.address || '').toLowerCase().includes(q) ||
+          (s.schoolSiblings || '').toLowerCase().includes(q) ||
           (s.memo || '').toLowerCase().includes(q) ||
-          (s.parentPhone || '').includes(q)
+          guardians.some(
+            (g) => g.name.toLowerCase().includes(q) || g.phone.toLowerCase().includes(q)
+          ) ||
+          (s.studentPhone || '').includes(q)
         );
       });
-  }, [students, searchQuery, attendanceFilter]);
+  }, [students, searchQuery]);
 
-  const bulkPreviewList = useMemo(
-    () => parseBulkRosterLines(bulkText, bulkMode === 'replace' ? 1 : nextStudentNumber),
+  const bulkParsedResult = useMemo(
+    () => parseRosterTable(bulkText, bulkMode === 'replace' ? 1 : nextStudentNumber),
     [bulkText, bulkMode, nextStudentNumber]
   );
+  const bulkPreviewList = bulkParsedResult.students;
+
+  // Enter full-table batch edit mode (loads all existing students, or 5 blank rows if empty)
+  const enterBulkGridEdit = (appendGuardianForStudentNumber?: number) => {
+    const sorted = [...students].sort((a, b) => a.number - b.number);
+    if (sorted.length > 0) {
+      setBulkGridRows(
+        sorted.map((s, idx) => {
+          const existingGuardians = getStudentGuardians(s).map((g) => ({ ...g }));
+          let draftGuardians =
+            existingGuardians.length > 0 ? existingGuardians : [{ name: '', phone: '' }];
+          if (
+            appendGuardianForStudentNumber !== undefined &&
+            s.number === appendGuardianForStudentNumber &&
+            existingGuardians.length > 0 &&
+            existingGuardians.length < MAX_GUARDIANS_PER_STUDENT
+          ) {
+            draftGuardians = [...existingGuardians, { name: '', phone: '' }];
+          }
+          return {
+            key: `row-${s.number}-${idx}-${Date.now()}`,
+            number: String(s.number),
+            name: s.name,
+            gender: s.gender ?? '',
+            birthDate: s.birthDate ?? '',
+            attendance: s.attendance,
+            guardians: draftGuardians,
+            studentPhone: s.studentPhone ?? '',
+            address: s.address ?? '',
+            allergiesText: s.allergies.join(', '),
+            schoolSiblings: s.schoolSiblings ?? '',
+            memo: s.memo ?? '',
+          };
+        })
+      );
+    } else {
+      setBulkGridRows(
+        Array.from({ length: 5 }, (_, idx) => ({
+          key: `blank-${idx}-${Date.now()}`,
+          number: String(idx + 1),
+          name: '',
+          gender: '',
+          birthDate: '',
+          attendance: '출석',
+          guardians: [{ name: '', phone: '' }],
+          studentPhone: '',
+          address: '',
+          allergiesText: '',
+          schoolSiblings: '',
+          memo: '',
+        }))
+      );
+    }
+    setActiveSubTab('roster');
+    setBulkGridEditMode(true);
+  };
+
+  const addBulkGridRows = (count: number) => {
+    setBulkGridRows((prev) => {
+      const maxNum = prev.reduce((m, r) => Math.max(m, parseInt(r.number, 10) || 0), 0);
+      const additions: BulkGridRowDraft[] = Array.from({ length: count }, (_, idx) => ({
+        key: `add-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        number: String(maxNum + idx + 1),
+        name: '',
+        gender: '',
+        birthDate: '',
+        attendance: '출석',
+        guardians: [{ name: '', phone: '' }],
+        studentPhone: '',
+        address: '',
+        allergiesText: '',
+        schoolSiblings: '',
+        memo: '',
+      }));
+      return [...prev, ...additions];
+    });
+  };
+
+  const updateBulkGridRow = (key: string, patch: Partial<BulkGridRowDraft>) => {
+    setBulkGridRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  };
+
+  const updateBulkGridGuardian = (
+    key: string,
+    guardianIdx: number,
+    field: keyof StudentGuardian,
+    value: string
+  ) => {
+    setBulkGridRows((prev) =>
+      prev.map((r) => {
+        if (r.key !== key) return r;
+        const nextGuardians = r.guardians.map((g, idx) =>
+          idx === guardianIdx ? { ...g, [field]: value } : g
+        );
+        return { ...r, guardians: nextGuardians };
+      })
+    );
+  };
+
+  const addBulkGridGuardian = (key: string) => {
+    setBulkGridRows((prev) =>
+      prev.map((r) => {
+        if (r.key !== key || r.guardians.length >= MAX_GUARDIANS_PER_STUDENT) return r;
+        return { ...r, guardians: [...r.guardians, { name: '', phone: '' }] };
+      })
+    );
+  };
+
+  const removeBulkGridGuardian = (key: string, guardianIdx: number) => {
+    setBulkGridRows((prev) =>
+      prev.map((r) => {
+        if (r.key !== key) return r;
+        const filtered = r.guardians.filter((_, idx) => idx !== guardianIdx);
+        return {
+          ...r,
+          guardians: filtered.length > 0 ? filtered : [{ name: '', phone: '' }],
+        };
+      })
+    );
+  };
+
+  const removeBulkGridRow = (key: string) => {
+    setBulkGridRows((prev) => prev.filter((r) => r.key !== key));
+  };
+
+  const commitBulkGridEdit = () => {
+    const validRows = bulkGridRows.filter((r) => r.name.trim().length > 0);
+    const usedNumbers = new Set<number>();
+    let fallbackNum = 1;
+    const nextStudents: Student[] = validRows
+      .map((r) => {
+        let parsedNum = parseInt(r.number, 10);
+        if (Number.isNaN(parsedNum) || parsedNum < 1 || usedNumbers.has(parsedNum)) {
+          while (usedNumbers.has(fallbackNum)) fallbackNum++;
+          parsedNum = fallbackNum++;
+        }
+        usedNumbers.add(parsedNum);
+        const guardians = normalizeGuardians(r.guardians);
+        return {
+          number: parsedNum,
+          name: r.name.trim(),
+          gender: r.gender,
+          birthDate: r.birthDate.trim() || undefined,
+          attendance: r.attendance,
+          allergies: parseAllergyNumbers(r.allergiesText),
+          parentName: guardians[0]?.name || undefined,
+          parentPhone: guardians[0]?.phone || undefined,
+          guardians,
+          studentPhone: r.studentPhone.trim() || undefined,
+          address: r.address.trim() || undefined,
+          schoolSiblings: r.schoolSiblings.trim() || undefined,
+          memo: r.memo.trim() || undefined,
+        };
+      })
+      .sort((a, b) => a.number - b.number);
+
+    onSaveRoster(nextStudents);
+    setBulkGridEditMode(false);
+    showToast(`전체 명렬표 ${nextStudents.length}명이 한꺼번에 저장되었습니다.`);
+  };
 
   const handleAddSingleStudent = (e: React.FormEvent) => {
     e.preventDefault();
@@ -294,13 +684,20 @@ export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
         ? Math.max(1, parseInt(newNumber, 10))
         : nextStudentNumber;
 
+    const guardians = normalizeGuardians(newGuardians);
     const created: Student = {
       number: targetNum,
       name: trimmedName,
       gender: newGender,
+      birthDate: newBirthDate.trim() || undefined,
       attendance: '출석',
       allergies: parseAllergyNumbers(newAllergies),
-      parentPhone: newParentPhone.trim() || undefined,
+      parentName: guardians[0]?.name || undefined,
+      parentPhone: guardians[0]?.phone || undefined,
+      guardians,
+      studentPhone: newStudentPhone.trim() || undefined,
+      address: newAddress.trim() || undefined,
+      schoolSiblings: newSchoolSiblings.trim() || undefined,
       memo: newMemo.trim() || undefined,
     };
 
@@ -310,58 +707,14 @@ export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
 
     setNewNumber('');
     setNewName('');
-    setNewParentPhone('');
+    setNewBirthDate('');
+    setNewStudentPhone('');
+    setNewAddress('');
+    setNewGuardians([{ name: '', phone: '' }]);
     setNewAllergies('');
+    setNewSchoolSiblings('');
     setNewMemo('');
     showToast(`${targetNum}번 ${trimmedName} 학생이 명렬표에 등록되었습니다.`);
-  };
-
-  const startEditRow = (s: Student) => {
-    setEditingNumber(s.number);
-    setEditDraft({
-      number: s.number,
-      name: s.name,
-      gender: s.gender ?? '',
-      parentPhone: s.parentPhone ?? '',
-      studentPhone: s.studentPhone ?? '',
-      allergiesText: s.allergies.join(', '),
-      memo: s.memo ?? '',
-    });
-  };
-
-  const commitEditRow = (originalNumber: number) => {
-    if (!editDraft || !editDraft.name.trim()) return;
-    if (editDraft.number === originalNumber) {
-      onUpdateStudent(originalNumber, {
-        name: editDraft.name.trim(),
-        gender: editDraft.gender,
-        parentPhone: editDraft.parentPhone.trim() || undefined,
-        studentPhone: editDraft.studentPhone.trim() || undefined,
-        allergies: parseAllergyNumbers(editDraft.allergiesText),
-        memo: editDraft.memo.trim() || undefined,
-      });
-    } else {
-      const targetStudent = students.find((s) => s.number === originalNumber);
-      if (targetStudent) {
-        const updated: Student = {
-          ...targetStudent,
-          number: Math.max(1, editDraft.number),
-          name: editDraft.name.trim(),
-          gender: editDraft.gender,
-          parentPhone: editDraft.parentPhone.trim() || undefined,
-          studentPhone: editDraft.studentPhone.trim() || undefined,
-          allergies: parseAllergyNumbers(editDraft.allergiesText),
-          memo: editDraft.memo.trim() || undefined,
-        };
-        const rest = students.filter(
-          (s) => s.number !== originalNumber && s.number !== updated.number
-        );
-        onSaveRoster([...rest, updated].sort((a, b) => a.number - b.number));
-      }
-    }
-    setEditingNumber(null);
-    setEditDraft(null);
-    showToast('학생 명렬표 정보가 수정되었습니다.');
   };
 
   const handleApplyBulkRoster = () => {
@@ -394,46 +747,230 @@ export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
     showToast('가나다순으로 1번부터 출석번호를 자동 재정렬했습니다.');
   };
 
-  const handleExportCsv = () => {
-    const header = ['번호', '성명', '성별', '출결', '보호자연락처', '학생연락처', '알레르기에러번호', '비고(1인1역)'];
-    const rows = [...students]
-      .sort((a, b) => a.number - b.number)
-      .map((s) => [
-        String(s.number),
-        s.name,
-        s.gender || '',
-        s.attendance,
-        s.parentPhone || '',
-        s.studentPhone || '',
-        s.allergies.join('/'),
-        (s.memo || '').replace(/,/g, ' '),
-      ]);
-    const csvContent =
-      '\uFEFF' + [header.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const ROSTER_TEMPLATE_HEADERS = [
+    '번호',
+    '성명',
+    '성별',
+    '생년월일',
+    '보호자명',
+    '보호자연락처',
+    '추가보호자',
+    '학생연락처',
+    '주소',
+    '알레르기번호',
+    '본교형제자매',
+    '비고(1인1역)',
+  ];
+
+  const ROSTER_TEMPLATE_SAMPLE_ROWS = [
+    [
+      '1',
+      '홍길동',
+      '남',
+      '2015-03-12',
+      '홍부모',
+      '010-1234-5678',
+      '김어머니:010-2345-6789',
+      '010-3456-7890',
+      '중앙로 123, 101동 502호',
+      '1, 2',
+      '3-2 홍길순',
+      '학급문고 담당',
+    ],
+    [
+      '2',
+      '김영희',
+      '여',
+      '2015-08-21',
+      '김아버지',
+      '010-4567-8901',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '급식도우미',
+    ],
+  ];
+
+  const escapeCsvCell = (value: string) => {
+    if (/[",\r\n]/.test(value)) {
+      return `"${value.replace(/"/g, '""')}"`;
+    }
+    return value;
+  };
+
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${grade}학년_${classNm}반_학생명렬표.csv`;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
   };
 
-  const handleImportCsvFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleDownloadExcelTemplate = () => {
+    const wb = XLSX.utils.book_new();
+    const rosterSheet = XLSX.utils.aoa_to_sheet([
+      ROSTER_TEMPLATE_HEADERS,
+      ...ROSTER_TEMPLATE_SAMPLE_ROWS,
+    ]);
+    rosterSheet['!cols'] = [
+      { wch: 7 },
+      { wch: 12 },
+      { wch: 7 },
+      { wch: 13 },
+      { wch: 12 },
+      { wch: 16 },
+      { wch: 24 },
+      { wch: 16 },
+      { wch: 28 },
+      { wch: 14 },
+      { wch: 16 },
+      { wch: 18 },
+    ];
+    XLSX.utils.book_append_sheet(wb, rosterSheet, '학생명렬표');
+
+    const guideRows: string[][] = [
+      ['항목명', '입력 형식 및 안내'],
+      ['번호', '숫자 (예: 1, 2, 3) — 비워두면 자동 부여'],
+      ['성명', '필수 입력 (예: 홍길동)'],
+      ['성별', '남 또는 여'],
+      ['생년월일', 'YYYY-MM-DD 형식 권장 (예: 2015-03-12)'],
+      ['보호자명', '주 보호자 성명 또는 관계 (예: 홍부모)'],
+      ['보호자연락처', '010-0000-0000 형식'],
+      ['추가보호자', '여러 명일 때 / 로 구분 (예: 김어머니:010-2345-6789 / 조모:010-9999-0000)'],
+      ['학생연락처', '학생 휴대전화 번호 (선택)'],
+      ['주소', '거주지 주소 (선택)'],
+      ['알레르기번호', '1~19번 숫자를 쉼표(,)로 구분 (예: 1, 2, 5)'],
+      ['본교형제자매', '학년-반 이름 형식 권장 (예: 3-2 홍길순)'],
+      ['비고(1인1역)', '1인 1역, 특기, 기타 참고사항'],
+      ['', ''],
+      ['급식 알레르기 번호 안내', ''],
+      ...Object.entries(ALLERGEN_MAP).map(([code, label]) => [`${code}번`, label]),
+    ];
+    const guideSheet = XLSX.utils.aoa_to_sheet(guideRows);
+    guideSheet['!cols'] = [{ wch: 20 }, { wch: 62 }];
+    XLSX.utils.book_append_sheet(wb, guideSheet, '작성안내');
+
+    const buffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const blob = new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    triggerBlobDownload(blob, `${grade}학년_${classNm}반_학생명렬표_업로드서식.xlsx`);
+    showToast('명렬표 엑셀(.xlsx) 업로드 서식을 다운로드했습니다. 예시 행을 수정해 업로드해 주세요.');
+  };
+
+  const handleDownloadCsvTemplate = () => {
+    const csvLines = [ROSTER_TEMPLATE_HEADERS, ...ROSTER_TEMPLATE_SAMPLE_ROWS].map((row) =>
+      row.map(escapeCsvCell).join(',')
+    );
+    const csvContent = '\uFEFF' + csvLines.join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    triggerBlobDownload(blob, `${grade}학년_${classNm}반_학생명렬표_업로드서식.csv`);
+    showToast('명렬표 CSV(.csv) 업로드 서식을 다운로드했습니다. 예시 행을 수정해 업로드해 주세요.');
+  };
+
+  const handleExportCsv = () => {
+    const rows = [...students]
+      .sort((a, b) => a.number - b.number)
+      .map((s) => {
+        const guardians = getStudentGuardians(s);
+        const primary = guardians[0];
+        const extras = guardians
+          .slice(1)
+          .map((g) => [g.name, g.phone].filter(Boolean).join(':'))
+          .join(' / ');
+        return [
+          String(s.number),
+          s.name,
+          s.gender || '',
+          s.birthDate || '',
+          primary?.name || '',
+          primary?.phone || '',
+          extras,
+          s.studentPhone || '',
+          s.address || '',
+          s.allergies.join('/'),
+          s.schoolSiblings || '',
+          s.memo || '',
+        ];
+      });
+    const csvContent =
+      '\uFEFF' +
+      [
+        ROSTER_TEMPLATE_HEADERS.map(escapeCsvCell).join(','),
+        ...rows.map((r) => r.map(escapeCsvCell).join(',')),
+      ].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    triggerBlobDownload(blob, `${grade}학년_${classNm}반_학생명렬표.csv`);
+  };
+
+  const handleImportRosterFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const lowerName = file.name.toLowerCase();
+
+    const applyLoadedText = (text: string, label: string) => {
+      const trimmed = text.replace(/^\uFEFF/, '').trim();
+      if (!trimmed) {
+        showToast('파일에서 읽을 수 있는 학생 명렬표 데이터가 없습니다.');
+        return;
+      }
+      const preview = parseRosterTable(trimmed, 1);
+      setBulkText(trimmed);
+      setBulkMode('replace');
+      setBulkGridEditMode(false);
+      setActiveSubTab('bulk');
+      const classLabel =
+        preview.detectedGrade && preview.detectedClass
+          ? ` (${preview.detectedGrade}학년 ${preview.detectedClass}반 · ${preview.students.length}명)`
+          : ` (${preview.students.length}명 인식)`;
+      showToast(`${label} 불러오기 완료${classLabel}. 미리보기 확인 후 반영하기를 눌러주세요.`);
+    };
+
     const reader = new FileReader();
     reader.onload = () => {
-      const text = typeof reader.result === 'string' ? reader.result : '';
-      if (text.trim()) {
-        setBulkText(text.trim());
-        setActiveSubTab('bulk');
-        showToast('CSV 파일 내용을 불러왔습니다. 미리보기 확인 후 적용을 눌러주세요.');
+      const buf = reader.result;
+      if (!(buf instanceof ArrayBuffer)) return;
+
+      if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
+        try {
+          const wb = XLSX.read(buf, { type: 'array' });
+          const firstSheetName = wb.SheetNames[0];
+          const sheet = wb.Sheets[firstSheetName];
+          if (!sheet) {
+            showToast('엑셀 시트를 읽지 못했습니다.');
+            return;
+          }
+          const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' });
+          const tsvText = rows
+            .map((row) =>
+              Array.isArray(row) ? row.map((cell) => String(cell ?? '').trim()).join('\t') : ''
+            )
+            .filter((line) => line.replace(/\t/g, '').trim().length > 0)
+            .join('\n');
+          applyLoadedText(tsvText, '나이스 엑셀 파일');
+        } catch {
+          showToast('엑셀 파일 형식을 읽는 중 오류가 발생했습니다. CSV 또는 xlsx 파일을 확인해 주세요.');
+        }
+        return;
       }
+
+      // CSV / TXT with UTF-8 + EUC-KR fallback (for Korean Windows NEIS downloads)
+      let decoded = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+      if (decoded.includes('\uFFFD')) {
+        try {
+          decoded = new TextDecoder('euc-kr').decode(buf);
+        } catch {
+          // Keep utf-8 result if euc-kr unavailable
+        }
+      }
+      applyLoadedText(decoded, '나이스 CSV 파일');
     };
-    reader.readAsText(file, 'utf-8');
+    reader.readAsArrayBuffer(file);
     e.target.value = '';
   };
 
@@ -622,23 +1159,25 @@ export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
-            <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-              출석 {attendanceCounts.출석}
-            </span>
-            <span className="text-slate-300 dark:text-slate-700">·</span>
-            <span className="text-rose-700 dark:text-rose-400 font-semibold">
-              결석 {attendanceCounts.결석}
-            </span>
-            <span className="text-slate-300 dark:text-slate-700">·</span>
-            <span className="text-amber-700 dark:text-amber-400 font-semibold">
-              지각 {attendanceCounts.지각}
-            </span>
-            <span className="text-slate-300 dark:text-slate-700">·</span>
-            <span className="text-slate-700 dark:text-slate-300 font-semibold">
-              조퇴 {attendanceCounts.조퇴}
-            </span>
-          </div>
+          {activeSubTab === 'notes' && (
+            <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
+              <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                출석 {attendanceCounts.출석}
+              </span>
+              <span className="text-slate-300 dark:text-slate-700">·</span>
+              <span className="text-rose-700 dark:text-rose-400 font-semibold">
+                결석 {attendanceCounts.결석}
+              </span>
+              <span className="text-slate-300 dark:text-slate-700">·</span>
+              <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                지각 {attendanceCounts.지각}
+              </span>
+              <span className="text-slate-300 dark:text-slate-700">·</span>
+              <span className="text-slate-700 dark:text-slate-300 font-semibold">
+                조퇴 {attendanceCounts.조퇴}
+              </span>
+            </div>
+          )}
         </div>
 
         {feedbackMsg && (
@@ -646,410 +1185,718 @@ export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
             {feedbackMsg}
           </div>
         )}
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".xlsx,.xls,.csv,.txt"
+          onChange={handleImportRosterFile}
+          className="hidden"
+        />
       </div>
 
       {/* TAB 1: 학생 명렬표 (명령표) 입력 및 테이블 관리 */}
       {activeSubTab === 'roster' && (
         <div className="space-y-4">
-          {/* Quick Single Student Entry Bar */}
-          <form
-            onSubmit={handleAddSingleStudent}
-            className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 shadow-2xs space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
-                <UserPlus className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <span>개별 학생 명렬표 입력</span>
+          {/* Quick Single Student Entry Bar (hidden during full-table batch edit) */}
+          {!bulkGridEditMode && (
+            <form
+              onSubmit={handleAddSingleStudent}
+              className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 shadow-2xs space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
+                  <UserPlus className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <span>개별 학생 명렬표 입력</span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => enterBulkGridEdit()}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                  >
+                    <Table2 className="w-3.5 h-3.5" />
+                    전체 표 한꺼번에 입력·편집
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSubTab('bulk')}
+                    className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    나이스 파일·엑셀 붙여넣기 →
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveSubTab('bulk')}
-                className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
-              >
-                여러 명 한 번에 붙여넣기 →
-              </button>
-            </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-12 gap-2">
-              <input
-                type="number"
-                min={1}
-                max={99}
-                value={newNumber}
-                onChange={(e) => setNewNumber(e.target.value)}
-                placeholder={`번호 (${nextStudentNumber})`}
-                className="col-span-1 sm:col-span-1 lg:col-span-1 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100"
-              />
-              <input
-                type="text"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="학생 성명 (필수)"
-                className="col-span-1 sm:col-span-2 lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
-              />
-              <select
-                value={newGender}
-                onChange={(e) => setNewGender(e.target.value as '남' | '여' | '')}
-                className="col-span-1 sm:col-span-1 lg:col-span-1 px-2 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
-              >
-                <option value="">성별</option>
-                <option value="남">남</option>
-                <option value="여">여</option>
-              </select>
-              <input
-                type="text"
-                value={newParentPhone}
-                onChange={(e) => setNewParentPhone(e.target.value)}
-                placeholder="보호자 연락처 (010-...)"
-                className="col-span-1 sm:col-span-2 lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100"
-              />
-              <input
-                type="text"
-                value={newAllergies}
-                onChange={(e) => setNewAllergies(e.target.value)}
-                placeholder="알레르기 번호 (예: 1, 2, 5)"
-                className="col-span-1 sm:col-span-3 lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100"
-              />
-              <input
-                type="text"
-                value={newMemo}
-                onChange={(e) => setNewMemo(e.target.value)}
-                placeholder="1인 1역 · 특기 · 비고"
-                className="col-span-1 sm:col-span-2 lg:col-span-3 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
-              />
-              <button
-                type="submit"
-                className="col-span-2 sm:col-span-1 lg:col-span-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                추가
-              </button>
-            </div>
-          </form>
+              <div className="grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-12 gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  max={99}
+                  value={newNumber}
+                  onChange={(e) => setNewNumber(e.target.value)}
+                  placeholder={`번호 (${nextStudentNumber})`}
+                  className="col-span-1 sm:col-span-1 lg:col-span-1 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="학생 성명 (필수)"
+                  className="col-span-1 sm:col-span-2 lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                />
+                <select
+                  value={newGender}
+                  onChange={(e) => setNewGender(e.target.value as '남' | '여' | '')}
+                  className="col-span-1 sm:col-span-1 lg:col-span-1 px-2 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                >
+                  <option value="">성별</option>
+                  <option value="남">남</option>
+                  <option value="여">여</option>
+                </select>
+                <input
+                  type="text"
+                  value={newBirthDate}
+                  onChange={(e) => setNewBirthDate(e.target.value)}
+                  placeholder="생년월일 (예: 2015-03-12)"
+                  className="col-span-1 sm:col-span-2 lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  value={newStudentPhone}
+                  onChange={(e) => setNewStudentPhone(e.target.value)}
+                  placeholder="학생 연락처 (010-...)"
+                  className="col-span-1 sm:col-span-2 lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  value={newAddress}
+                  onChange={(e) => setNewAddress(e.target.value)}
+                  placeholder="주소"
+                  className="col-span-1 sm:col-span-4 lg:col-span-4 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  value={newAllergies}
+                  onChange={(e) => setNewAllergies(e.target.value)}
+                  placeholder="알레르기 번호 (예: 1, 2, 5)"
+                  className="col-span-1 sm:col-span-2 lg:col-span-3 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  value={newSchoolSiblings}
+                  onChange={(e) => setNewSchoolSiblings(e.target.value)}
+                  placeholder="본교 형제자매 (예: 3-2 김민수)"
+                  className="col-span-1 sm:col-span-2 lg:col-span-4 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  value={newMemo}
+                  onChange={(e) => setNewMemo(e.target.value)}
+                  placeholder="1인 1역 · 특기 · 비고"
+                  className="col-span-2 sm:col-span-2 lg:col-span-5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              {/* Guardians & Submit Row */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {newGuardians.map((g, idx) => (
+                    <div
+                      key={`new-guardian-${idx}`}
+                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    >
+                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        보호자{idx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        value={g.name}
+                        onChange={(e) =>
+                          setNewGuardians((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, name: e.target.value } : item
+                            )
+                          )
+                        }
+                        placeholder="성명/관계"
+                        className="w-24 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={g.phone}
+                        onChange={(e) =>
+                          setNewGuardians((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, phone: e.target.value } : item
+                            )
+                          )
+                        }
+                        placeholder="010-0000-0000"
+                        className="w-32 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs text-slate-900 dark:text-slate-100"
+                      />
+                      {newGuardians.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setNewGuardians((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          title="보호자 항목 삭제"
+                          className="p-0.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {newGuardians.length < MAX_GUARDIANS_PER_STUDENT && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewGuardians((prev) => [...prev, { name: '', phone: '' }])
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50/70 dark:hover:bg-blue-950/40 transition-colors"
+                    >
+                      <Plus className="w-3 h-3" />
+                      보호자 추가 ({newGuardians.length}/{MAX_GUARDIANS_PER_STUDENT})
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  className="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  학생 추가
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* Roster Table Card */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center flex-wrap gap-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="번호·이름·연락처·비고 검색"
-                    className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 w-52"
-                  />
-                </div>
-
-                <div className="flex items-center gap-1">
-                  {(['전체', '출석', '결석', '지각', '조퇴'] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setAttendanceFilter(st)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                        attendanceFilter === st
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      {st}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleRenumberByNameOrder}
-                  disabled={students.length === 0}
-                  title="학생 성명 가나다순으로 1번부터 번호를 다시 매깁니다"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
-                >
-                  <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                  가나다순 번호 재정렬
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleExportCsv}
-                  disabled={students.length === 0}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
-                >
-                  <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                  CSV 내보내기
-                </button>
-
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".csv,.txt"
-                  onChange={handleImportCsvFile}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                >
-                  <Upload className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                  CSV 불러오기
-                </button>
-
-                {students.length > 0 && (
-                  confirmClearAll ? (
-                    <div className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSaveRoster([]);
-                          setConfirmClearAll(false);
-                          showToast('학생 명렬표가 전체 초기화되었습니다.');
-                        }}
-                        className="px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
-                      >
-                        초기화 확인
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClearAll(false)}
-                        className="px-2 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs text-slate-500"
-                      >
-                        취소
-                      </button>
+            {bulkGridEditMode ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                  <div>
+                    <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
+                      <Table2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                      <span>전체 명렬표 일괄 입력 · 편집 모드</span>
+                      <span className="text-xs font-mono font-semibold text-blue-600 dark:text-blue-400">
+                        (입력됨 {bulkGridRows.filter((r) => r.name.trim().length > 0).length}명 / 총 {bulkGridRows.length}행)
+                      </span>
                     </div>
-                  ) : (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      모든 학생 정보를 표에서 한꺼번에 입력·수정한 뒤 &apos;전체 저장&apos;을 누르세요. 성명이 비어 있는 행은 저장 시 자동 제외됩니다.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center flex-wrap gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setConfirmClearAll(true)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      onClick={() => addBulkGridRows(1)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      전체 초기화
+                      <Plus className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      1행 추가
                     </button>
-                  )
-                )}
-              </div>
-            </div>
+                    <button
+                      type="button"
+                      onClick={() => addBulkGridRows(5)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      5행 추가
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkGridEditMode(false)}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      편집 취소
+                    </button>
+                    <button
+                      type="button"
+                      onClick={commitBulkGridEdit}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      전체 저장 ({bulkGridRows.filter((r) => r.name.trim().length > 0).length}명)
+                    </button>
+                  </div>
+                </div>
 
-            {filteredStudents.length === 0 ? (
-              <div className="py-12 text-center space-y-2">
-                <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                  {students.length === 0
-                    ? '등록된 학생 명렬표가 없습니다.'
-                    : '검색 조건에 맞는 학생이 없습니다.'}
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  상단 입력창에서 개별 등록하거나 &apos;명렬표 일괄 입력 · 엑셀 붙여넣기&apos; 탭에서 우리 반 명단을 한 번에 등록해 보세요.
-                </p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto widget-scroll">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      <th className="py-2.5 px-2.5 w-14">번호</th>
-                      <th className="py-2.5 px-2.5 w-28">성명</th>
-                      <th className="py-2.5 px-2.5 w-16">성별</th>
-                      <th className="py-2.5 px-2.5 w-20">오늘 출결</th>
-                      <th className="py-2.5 px-2.5 w-36">보호자 연락처</th>
-                      <th className="py-2.5 px-2.5 w-36">학생 연락처/생년월일</th>
-                      <th className="py-2.5 px-2.5 w-44">급식 알레르기 번호</th>
-                      <th className="py-2.5 px-2.5">1인 1역 · 비고</th>
-                      <th className="py-2.5 px-2.5 w-24 text-right">관리</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                    {filteredStudents.map((st) => {
-                      const isEditing = editingNumber === st.number && editDraft !== null;
-                      return (
+                <div className="overflow-x-auto widget-scroll">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        <th className="py-2 px-1.5 w-12 whitespace-nowrap">번호</th>
+                        <th className="py-2 px-1.5 w-20 whitespace-nowrap">성명 *</th>
+                        <th className="py-2 px-1.5 w-14 whitespace-nowrap">성별</th>
+                        <th className="py-2 px-1.5 w-28 whitespace-nowrap">생년월일</th>
+                        <th className="py-2 px-1.5 min-w-[250px] whitespace-nowrap">보호자 · 연락처</th>
+                        <th className="py-2 px-1.5 w-32 whitespace-nowrap">학생 연락처</th>
+                        <th className="py-2 px-1.5 min-w-[150px] whitespace-nowrap">주소</th>
+                        <th className="py-2 px-1.5 w-24 whitespace-nowrap">급식 알레르기</th>
+                        <th className="py-2 px-1.5 w-28 whitespace-nowrap">본교 형제자매</th>
+                        <th className="py-2 px-1.5 min-w-[130px] whitespace-nowrap">1인 1역 · 비고</th>
+                        <th className="py-2 px-1.5 w-10 text-center whitespace-nowrap">삭제</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                      {bulkGridRows.map((row) => (
                         <tr
-                          key={st.number}
-                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                          key={row.key}
+                          className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
                         >
-                          <td className="py-2 px-2.5 font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-300">
-                            {isEditing ? (
-                              <input
-                                type="number"
-                                min={1}
-                                max={99}
-                                value={editDraft.number}
-                                onChange={(e) =>
-                                  setEditDraft({
-                                    ...editDraft,
-                                    number: parseInt(e.target.value, 10) || st.number,
-                                  })
-                                }
-                                className="w-12 px-1.5 py-1 rounded border border-blue-400 bg-white dark:bg-slate-950 font-mono text-xs"
-                              />
-                            ) : (
-                              `${st.number}번`
-                            )}
+                          <td className="py-1.5 px-1.5 align-top">
+                            <input
+                              type="number"
+                              min={1}
+                              max={99}
+                              value={row.number}
+                              onChange={(e) =>
+                                updateBulkGridRow(row.key, { number: e.target.value })
+                              }
+                              className="w-12 px-1.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                            />
                           </td>
-
-                          <td className="py-2 px-2.5 font-semibold text-slate-900 dark:text-slate-100">
-                            {isEditing ? (
-                              <input
-                                type="text"
-                                value={editDraft.name}
-                                onChange={(e) =>
-                                  setEditDraft({ ...editDraft, name: e.target.value })
-                                }
-                                className="w-24 px-2 py-1 rounded border border-blue-400 bg-white dark:bg-slate-950 text-xs"
-                              />
-                            ) : (
-                              st.name
-                            )}
+                          <td className="py-1.5 px-1.5 align-top">
+                            <input
+                              type="text"
+                              value={row.name}
+                              onChange={(e) =>
+                                updateBulkGridRow(row.key, { name: e.target.value })
+                              }
+                              placeholder="성명"
+                              className="w-20 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                            />
                           </td>
-
-                          <td className="py-2 px-2.5 text-slate-600 dark:text-slate-300">
-                            {isEditing ? (
-                              <select
-                                value={editDraft.gender}
-                                onChange={(e) =>
-                                  setEditDraft({
-                                    ...editDraft,
-                                    gender: e.target.value as '남' | '여' | '',
-                                  })
-                                }
-                                className="px-1.5 py-1 rounded border border-blue-400 bg-white dark:bg-slate-950 text-xs"
-                              >
-                                <option value="">-</option>
-                                <option value="남">남</option>
-                                <option value="여">여</option>
-                              </select>
-                            ) : (
-                              st.gender || '-'
-                            )}
+                          <td className="py-1.5 px-1.5 align-top">
+                            <select
+                              value={row.gender}
+                              onChange={(e) =>
+                                updateBulkGridRow(row.key, {
+                                  gender: e.target.value as '남' | '여' | '',
+                                })
+                              }
+                              className="w-12 px-1 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                            >
+                              <option value="">-</option>
+                              <option value="남">남</option>
+                              <option value="여">여</option>
+                            </select>
                           </td>
-
-                          <td className="py-2 px-2.5">
+                          <td className="py-1.5 px-1.5 align-top">
+                            <input
+                              type="text"
+                              value={row.birthDate}
+                              onChange={(e) =>
+                                updateBulkGridRow(row.key, { birthDate: e.target.value })
+                              }
+                              placeholder="2015-03-12"
+                              className="w-26 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5 align-top">
+                            <div className="flex items-start gap-1">
+                              <div className="space-y-1">
+                                {row.guardians.map((g, gIdx) => (
+                                  <div key={`${row.key}-g-${gIdx}`} className="flex items-center gap-1">
+                                    <input
+                                      type="text"
+                                      value={g.name}
+                                      onChange={(e) =>
+                                        updateBulkGridGuardian(row.key, gIdx, 'name', e.target.value)
+                                      }
+                                      placeholder={gIdx === 0 ? '보호자명' : `보호자${gIdx + 1}`}
+                                      className="w-20 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={g.phone}
+                                      onChange={(e) =>
+                                        updateBulkGridGuardian(row.key, gIdx, 'phone', e.target.value)
+                                      }
+                                      placeholder="010-0000-0000"
+                                      className="w-30 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                                    />
+                                    {(row.guardians.length > 1 || g.name || g.phone) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => removeBulkGridGuardian(row.key, gIdx)}
+                                        title="보호자 삭제"
+                                        className="p-1 rounded text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                              {row.guardians.length < MAX_GUARDIANS_PER_STUDENT && (
+                                <button
+                                  type="button"
+                                  onClick={() => addBulkGridGuardian(row.key)}
+                                  title="보호자 추가"
+                                  aria-label="보호자 추가"
+                                  className="mt-0.5 p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-300 hover:bg-blue-50/70 dark:hover:bg-blue-950/40 transition-colors shrink-0"
+                                >
+                                  <UserPlus className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-1.5 px-1.5 align-top">
+                            <input
+                              type="text"
+                              value={row.studentPhone}
+                              onChange={(e) =>
+                                updateBulkGridRow(row.key, { studentPhone: e.target.value })
+                              }
+                              placeholder="010-0000-0000"
+                              className="w-30 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5 align-top">
+                            <input
+                              type="text"
+                              value={row.address}
+                              onChange={(e) =>
+                                updateBulkGridRow(row.key, { address: e.target.value })
+                              }
+                              placeholder="주소 입력"
+                              className="w-full min-w-[140px] px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5 align-top">
+                            <input
+                              type="text"
+                              value={row.allergiesText}
+                              onChange={(e) =>
+                                updateBulkGridRow(row.key, { allergiesText: e.target.value })
+                              }
+                              placeholder="1, 2, 5"
+                              className="w-20 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5 align-top">
+                            <input
+                              type="text"
+                              value={row.schoolSiblings}
+                              onChange={(e) =>
+                                updateBulkGridRow(row.key, { schoolSiblings: e.target.value })
+                              }
+                              placeholder="예: 3-2 김민수"
+                              className="w-28 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5 align-top">
+                            <input
+                              type="text"
+                              value={row.memo}
+                              onChange={(e) =>
+                                updateBulkGridRow(row.key, { memo: e.target.value })
+                              }
+                              placeholder="1인 1역, 비고"
+                              className="w-full min-w-[130px] px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5 text-center align-top">
                             <button
                               type="button"
-                              onClick={() => onCycleAttendance(st.number)}
-                              title="클릭하여 출석 → 결석 → 지각 → 조퇴 전환"
-                              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${
-                                st.attendance === '출석'
-                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                                  : st.attendance === '결석'
-                                  ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                                  : st.attendance === '지각'
-                                  ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
-                                  : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                              }`}
+                              onClick={() => removeBulkGridRow(row.key)}
+                              title="행 삭제"
+                              className="mt-0.5 p-1 rounded text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800"
                             >
-                              {st.attendance}
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
 
-                          <td className="py-2 px-2.5 font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                            {isEditing ? (
-                              <input
-                                type="text"
-                                value={editDraft.parentPhone}
-                                onChange={(e) =>
-                                  setEditDraft({ ...editDraft, parentPhone: e.target.value })
-                                }
-                                placeholder="010-0000-0000"
-                                className="w-32 px-2 py-1 rounded border border-blue-400 bg-white dark:bg-slate-950 font-mono text-xs"
-                              />
-                            ) : (
-                              st.parentPhone || '-'
-                            )}
-                          </td>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => addBulkGridRows(1)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      1행 추가
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addBulkGridRows(5)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      5행 추가
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBulkGridEditMode(false)}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      편집 취소
+                    </button>
+                    <button
+                      type="button"
+                      onClick={commitBulkGridEdit}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      전체 저장 ({bulkGridRows.filter((r) => r.name.trim().length > 0).length}명)
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center flex-wrap gap-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="번호·이름·생년월일·연락처·주소·형제·비고 검색"
+                        className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 w-72"
+                      />
+                    </div>
+                  </div>
 
-                          <td className="py-2 px-2.5 font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                            {isEditing ? (
-                              <input
-                                type="text"
-                                value={editDraft.studentPhone}
-                                onChange={(e) =>
-                                  setEditDraft({ ...editDraft, studentPhone: e.target.value })
-                                }
-                                placeholder="연락처 또는 생년월일"
-                                className="w-32 px-2 py-1 rounded border border-blue-400 bg-white dark:bg-slate-950 font-mono text-xs"
-                              />
-                            ) : (
-                              st.studentPhone || st.birthDate || '-'
-                            )}
-                          </td>
+                  <div className="flex items-center flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => enterBulkGridEdit()}
+                      title="명렬표 전체를 표에서 한꺼번에 입력하거나 수정합니다"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+                    >
+                      <Table2 className="w-3.5 h-3.5" />
+                      전체 일괄 편집
+                    </button>
 
-                          <td className="py-2 px-2.5">
-                            {isEditing ? (
-                              <input
-                                type="text"
-                                value={editDraft.allergiesText}
-                                onChange={(e) =>
-                                  setEditDraft({ ...editDraft, allergiesText: e.target.value })
-                                }
-                                placeholder="예: 1, 2, 5"
-                                className="w-36 px-2 py-1 rounded border border-blue-400 bg-white dark:bg-slate-950 font-mono text-xs"
-                              />
-                            ) : st.allergies.length > 0 ? (
-                              <span
-                                title={st.allergies
-                                  .map((c) => `${c}.${ALLERGEN_MAP[c] || ''}`)
-                                  .join(', ')}
-                                className="font-mono tabular-nums text-[11px] text-amber-700 dark:text-amber-300 font-medium"
-                              >
-                                {st.allergies
-                                  .map((c) => `${c}(${ALLERGEN_MAP[c] || ''})`)
-                                  .join(', ')}
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">-</span>
-                            )}
-                          </td>
+                    <button
+                      type="button"
+                      onClick={handleRenumberByNameOrder}
+                      disabled={students.length === 0}
+                      title="학생 성명 가나다순으로 1번부터 번호를 다시 매깁니다"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
+                    >
+                      <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      가나다순 번호 재정렬
+                    </button>
 
-                          <td className="py-2 px-2.5 text-slate-700 dark:text-slate-200">
-                            {isEditing ? (
-                              <input
-                                type="text"
-                                value={editDraft.memo}
-                                onChange={(e) =>
-                                  setEditDraft({ ...editDraft, memo: e.target.value })
-                                }
-                                placeholder="1인 1역, 상담 메모 등"
-                                className="w-full min-w-[120px] px-2 py-1 rounded border border-blue-400 bg-white dark:bg-slate-950 text-xs"
-                              />
-                            ) : (
-                              st.memo || '-'
-                            )}
-                          </td>
+                    <button
+                      type="button"
+                      onClick={handleExportCsv}
+                      disabled={students.length === 0}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
+                    >
+                      <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      CSV 내보내기
+                    </button>
 
-                          <td className="py-2 px-2.5 text-right whitespace-nowrap">
-                            {isEditing ? (
-                              <div className="inline-flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => commitEditRow(st.number)}
-                                  className="px-2 py-1 rounded bg-blue-600 text-white text-[11px] font-semibold hover:bg-blue-700"
-                                >
-                                  저장
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingNumber(null);
-                                    setEditDraft(null);
-                                  }}
-                                  className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            ) : (
-                              <div className="inline-flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => startEditRow(st)}
-                                  title="학생 정보 수정"
-                                  className="p-1 rounded text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      title="나이스(NEIS) 또는 서식으로 작성한 엑셀(.xlsx/.xls) · CSV 명렬표 불러오기"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      엑셀·CSV 불러오기
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleDownloadExcelTemplate}
+                      title="업로드용 명렬표 엑셀(.xlsx) 서식 다운로드"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/30 text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/60 transition-colors"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      서식(엑셀)
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleDownloadCsvTemplate}
+                      title="업로드용 명렬표 CSV(.csv) 서식 다운로드"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      서식(CSV)
+                    </button>
+
+                    {students.length > 0 && (
+                      confirmClearAll ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSaveRoster([]);
+                              setConfirmClearAll(false);
+                              showToast('학생 명렬표가 전체 초기화되었습니다.');
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
+                          >
+                            초기화 확인
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearAll(false)}
+                            className="px-2 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs text-slate-500"
+                          >
+                            취소
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearAll(true)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          전체 초기화
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                {filteredStudents.length === 0 ? (
+                  <div className="py-12 text-center space-y-2">
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                      {students.length === 0
+                        ? '등록된 학생 명렬표가 없습니다.'
+                        : '검색 조건에 맞는 학생이 없습니다.'}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      &apos;전체 일괄 편집&apos; 버튼으로 표에 바로 입력하거나, &apos;엑셀·CSV 불러오기&apos;로 나이스 명렬표를 한 번에 등록해 보세요.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto widget-scroll">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          <th className="py-2.5 px-2 w-11 whitespace-nowrap">번호</th>
+                          <th className="py-2.5 px-2 w-16 whitespace-nowrap">성명</th>
+                          <th className="py-2.5 px-1.5 w-10 text-center whitespace-nowrap">성별</th>
+                          <th className="py-2.5 px-2 w-24 whitespace-nowrap">생년월일</th>
+                          <th className="py-2.5 px-2 min-w-[200px] whitespace-nowrap">보호자 · 연락처</th>
+                          <th className="py-2.5 px-2 w-28 whitespace-nowrap">학생 연락처</th>
+                          <th className="py-2.5 px-2 min-w-[140px] whitespace-nowrap">주소</th>
+                          <th className="py-2.5 px-2 w-24 whitespace-nowrap">급식 알레르기</th>
+                          <th className="py-2.5 px-2 min-w-[96px] whitespace-nowrap">본교 형제자매</th>
+                          <th className="py-2.5 px-2 min-w-[130px] whitespace-nowrap">1인 1역 · 비고</th>
+                          <th className="py-2.5 px-1.5 w-11 text-center whitespace-nowrap">관리</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                        {filteredStudents.map((st) => {
+                          const guardians = getStudentGuardians(st);
+                          return (
+                            <tr
+                              key={st.number}
+                              className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                            >
+                              <td className="py-2.5 px-2 font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-300 align-top whitespace-nowrap">
+                                {st.number}번
+                              </td>
+
+                              <td className="py-2.5 px-2 font-semibold text-slate-900 dark:text-slate-100 align-top whitespace-nowrap">
+                                {st.name}
+                              </td>
+
+                              <td className="py-2.5 px-1.5 text-center text-slate-600 dark:text-slate-300 align-top whitespace-nowrap">
+                                {st.gender || '-'}
+                              </td>
+
+                              <td className="py-2.5 px-2 font-mono tabular-nums text-slate-600 dark:text-slate-300 align-top whitespace-nowrap">
+                                {st.birthDate || '-'}
+                              </td>
+
+                              <td className="py-2.5 px-2 align-top">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="space-y-0.5 min-w-0">
+                                    {guardians.length > 0 ? (
+                                      guardians.map((g, gIdx) => (
+                                        <div
+                                          key={`view-${st.number}-g-${gIdx}`}
+                                          className="flex items-center gap-2 text-xs whitespace-nowrap"
+                                        >
+                                          {g.name && (
+                                            <span className="font-medium text-slate-800 dark:text-slate-100">
+                                              {g.name}
+                                            </span>
+                                          )}
+                                          {g.phone && (
+                                            <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                              {g.phone}
+                                            </span>
+                                          )}
+                                        </div>
+                                      ))
+                                    ) : (
+                                      <span className="text-slate-400">-</span>
+                                    )}
+                                  </div>
+                                  {guardians.length < MAX_GUARDIANS_PER_STUDENT && (
+                                    <button
+                                      type="button"
+                                      onClick={() => enterBulkGridEdit(st.number)}
+                                      title="보호자 추가"
+                                      aria-label="보호자 추가"
+                                      className="p-1 rounded-md border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-300 hover:bg-blue-50/70 dark:hover:bg-blue-950/40 transition-colors shrink-0"
+                                    >
+                                      <UserPlus className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+
+                              <td className="py-2.5 px-2 font-mono tabular-nums text-slate-600 dark:text-slate-300 align-top whitespace-nowrap">
+                                {st.studentPhone || '-'}
+                              </td>
+
+                              <td className="py-2.5 px-2 text-slate-600 dark:text-slate-300 align-top min-w-[140px] max-w-[210px] break-keep">
+                                {st.address || '-'}
+                              </td>
+
+                              <td className="py-2.5 px-2 align-top max-w-[104px]">
+                                {st.allergies.length > 0 ? (
+                                  <span
+                                    title={st.allergies
+                                      .map((c) => `${c}.${ALLERGEN_MAP[c] || ''}`)
+                                      .join(', ')}
+                                    className="font-mono tabular-nums text-[11px] text-amber-700 dark:text-amber-300 font-medium break-keep"
+                                  >
+                                    {st.allergies
+                                      .map((c) => `${c}(${ALLERGEN_MAP[c] || ''})`)
+                                      .join(', ')}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">-</span>
+                                )}
+                              </td>
+
+                              <td className="py-2.5 px-2 text-slate-700 dark:text-slate-200 align-top min-w-[96px] break-keep">
+                                {st.schoolSiblings || '-'}
+                              </td>
+
+                              <td className="py-2.5 px-2 text-slate-700 dark:text-slate-200 align-top min-w-[130px]">
+                                {st.memo || '-'}
+                              </td>
+
+                              <td className="py-2.5 px-1.5 text-center whitespace-nowrap align-top">
                                 <button
                                   type="button"
                                   onClick={() => onDeleteStudent(st.number)}
@@ -1058,15 +1905,15 @@ export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
               </div>
+            )}
+              </>
             )}
           </div>
         </div>
@@ -1078,53 +1925,84 @@ export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                학생 명렬표 (명령표) 일괄 입력 · 엑셀 붙여넣기
+                학생 명렬표 일괄 입력 · 나이스(NEIS) 엑셀/CSV 불러오기
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                나이스(NEIS)·엑셀·한글 표에서 복사한 학생 명단을 그대로 붙여넣거나, 이름을 줄바꿈·쉼표로 구분해 입력하면 자동으로 번호·이름·성별·연락처·알레르기·비고를 인식합니다.
+                나이스에서 내려받은 학생명렬표 파일(.xlsx, .xls, .csv)을 불러오거나 엑셀·한글 표를 붙여넣으면 학년·반·번호·성명·성별(남성/여성)·비고를 자동 인식합니다.
               </p>
             </div>
 
-            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs">
+            <div className="flex items-center flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => setBulkMode('append')}
-                className={`px-3 py-1 rounded-lg font-semibold transition-colors ${
-                  bulkMode === 'append'
-                    ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-2xs'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
+                onClick={handleDownloadExcelTemplate}
+                title="업로드용 명렬표 엑셀(.xlsx) 서식 및 작성안내 다운로드"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/70 text-xs font-semibold transition-colors"
               >
-                기존 명단에 추가
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                엑셀 서식 (.xlsx)
               </button>
+
               <button
                 type="button"
-                onClick={() => setBulkMode('replace')}
-                className={`px-3 py-1 rounded-lg font-semibold transition-colors ${
-                  bulkMode === 'replace'
-                    ? 'bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 shadow-2xs'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
+                onClick={handleDownloadCsvTemplate}
+                title="업로드용 명렬표 CSV(.csv) 서식 다운로드"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold transition-colors"
               >
-                새 명렬표로 전체 덮어쓰기
+                <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                CSV 서식 (.csv)
               </button>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                나이스·서식 엑셀·CSV 불러오기
+              </button>
+
+              <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs">
+                <button
+                  type="button"
+                  onClick={() => setBulkMode('append')}
+                  className={`px-3 py-1 rounded-lg font-semibold transition-colors ${
+                    bulkMode === 'append'
+                      ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  기존 명단에 추가
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkMode('replace')}
+                  className={`px-3 py-1 rounded-lg font-semibold transition-colors ${
+                    bulkMode === 'replace'
+                      ? 'bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  새 명렬표로 전체 덮어쓰기
+                </button>
+              </div>
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                명렬표 텍스트 붙여넣기
+                나이스·엑셀 명렬표 텍스트 붙여넣기
               </label>
               <textarea
                 rows={10}
                 value={bulkText}
                 onChange={(e) => setBulkText(e.target.value)}
-                placeholder={`예시 1 (엑셀·표 복사 붙여넣기):\n1\t김민준\t남\t010-1234-5678\t1,2\t체육도우미\n2\t이서연\t여\t010-2345-6789\t5\t학급회장\n\n예시 2 (이름만 쉼표 또는 줄바꿈 입력):\n김민준, 이서연, 박지호, 최수아, 정하준`}
+                placeholder={`예시 1 (나이스 학생명렬표 엑셀/CSV 그대로):\n학년,반,번호,성명,성별,비고\n5,1,1,강지윤,여성,\n5,1,4,류종오,남성,\n\n예시 2 (엑셀 복사 붙여넣기 · 이름만 입력):\n1\t김민준\t남\t010-1234-5678\t1,2\t체육도우미`}
                 className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100 leading-relaxed focus:outline-none focus:border-blue-600"
               />
               <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                <span>알레르기 번호(1~19), 연락처(010-...), 성별(남/여) 자동 분류 지원</span>
+                <span>나이스 양식(학년·반·번호·성명·성별·비고), 여성/남성, 알레르기·연락처 자동 분류</span>
                 <button
                   type="button"
                   onClick={() => setBulkText('')}
@@ -1136,10 +2014,17 @@ export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
             </div>
 
             <div className="space-y-2 flex flex-col">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  인식된 명렬표 미리보기 ({bulkPreviewList.length}명)
-                </span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    인식된 명렬표 미리보기 ({bulkPreviewList.length}명)
+                  </span>
+                  {bulkParsedResult.detectedGrade && bulkParsedResult.detectedClass && (
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold">
+                      {bulkParsedResult.detectedGrade}학년 {bulkParsedResult.detectedClass}반 감지
+                    </span>
+                  )}
+                </div>
                 <span className="text-[11px] text-blue-600 dark:text-blue-400 font-medium">
                   {bulkMode === 'replace' ? '전체 덮어쓰기 모드' : '기존 명단에 추가 모드'}
                 </span>
@@ -1154,27 +2039,49 @@ export const StudentManagementHub: React.FC<StudentManagementHubProps> = ({
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
-                        <th className="py-1 px-2">번호</th>
-                        <th className="py-1 px-2">성명</th>
-                        <th className="py-1 px-2">성별</th>
-                        <th className="py-1 px-2">보호자 연락처</th>
-                        <th className="py-1 px-2">알레르기</th>
-                        <th className="py-1 px-2">비고</th>
+                        <th className="py-1 px-2 whitespace-nowrap">번호</th>
+                        <th className="py-1 px-2 whitespace-nowrap">성명</th>
+                        <th className="py-1 px-2 whitespace-nowrap">성별</th>
+                        <th className="py-1 px-2 whitespace-nowrap">생년월일</th>
+                        <th className="py-1 px-2 whitespace-nowrap">보호자 · 연락처</th>
+                        <th className="py-1 px-2 whitespace-nowrap">주소</th>
+                        <th className="py-1 px-2 whitespace-nowrap">알레르기</th>
+                        <th className="py-1 px-2 whitespace-nowrap">본교 형제자매</th>
+                        <th className="py-1 px-2 whitespace-nowrap">비고</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                      {bulkPreviewList.map((p, idx) => (
-                        <tr key={`${p.number}-${p.name}-${idx}`}>
-                          <td className="py-1 px-2 font-mono">{p.number}번</td>
-                          <td className="py-1 px-2 font-semibold">{p.name}</td>
-                          <td className="py-1 px-2">{p.gender || '-'}</td>
-                          <td className="py-1 px-2 font-mono">{p.parentPhone || '-'}</td>
-                          <td className="py-1 px-2 font-mono">
-                            {p.allergies.length > 0 ? p.allergies.join(',') : '-'}
-                          </td>
-                          <td className="py-1 px-2 truncate max-w-[120px]">{p.memo || '-'}</td>
-                        </tr>
-                      ))}
+                      {bulkPreviewList.map((p, idx) => {
+                        const guardians = getStudentGuardians(p);
+                        return (
+                          <tr key={`${p.number}-${p.name}-${idx}`}>
+                            <td className="py-1 px-2 font-mono whitespace-nowrap">{p.number}번</td>
+                            <td className="py-1 px-2 font-semibold whitespace-nowrap">{p.name}</td>
+                            <td className="py-1 px-2 whitespace-nowrap">{p.gender || '-'}</td>
+                            <td className="py-1 px-2 font-mono whitespace-nowrap">{p.birthDate || '-'}</td>
+                            <td className="py-1 px-2">
+                              {guardians.length > 0 ? (
+                                <div className="space-y-0.5">
+                                  {guardians.map((g, gIdx) => (
+                                    <div key={`prev-${idx}-g-${gIdx}`} className="flex items-center gap-1.5 whitespace-nowrap">
+                                      {g.name && <span className="font-medium">{g.name}</span>}
+                                      {g.phone && <span className="font-mono">{g.phone}</span>}
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                '-'
+                              )}
+                            </td>
+                            <td className="py-1 px-2 truncate max-w-[120px]">{p.address || '-'}</td>
+                            <td className="py-1 px-2 font-mono whitespace-nowrap">
+                              {p.allergies.length > 0 ? p.allergies.join(',') : '-'}
+                            </td>
+                            <td className="py-1 px-2 truncate max-w-[100px]">{p.schoolSiblings || '-'}</td>
+                            <td className="py-1 px-2 truncate max-w-[120px]">{p.memo || '-'}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 )}

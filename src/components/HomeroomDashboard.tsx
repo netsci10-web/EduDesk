@@ -42,11 +42,13 @@ import {
 } from './DashboardLayoutBoard';
 import { QuickPortalsCard } from './QuickPortalsCard';
 import { SchoolBoardCard } from './SchoolBoardCard';
+import { SheetSchedulePanel } from './SheetSchedulePanel';
 import {
   isStickyMemoWidgetId,
   StickyMemoWidgetCard,
   useStickyMemoPads,
 } from './StickyMemoWidgetCard';
+import { TodayScheduleWidgetCard } from './TodayScheduleWidgetCard';
 import { WeeklyMealCard } from './WeeklyMealCard';
 import type {
   AdminTask,
@@ -76,6 +78,7 @@ const HOMEROOM_WIDGET_LABELS: Record<HomeroomWidgetId, string> = {
   timetable: '주간 시간표',
   dailySchedule: '일과 운영표',
   miniTools: '수업 보조 미니 도구',
+  todaySchedule: '오늘의 일정',
   schedule: '학사일정 · D-Day',
   board: '교직원 공유 게시판',
   meal: '오늘의 식단 · 알레르기',
@@ -117,6 +120,7 @@ interface HomeroomDashboardProps {
   onDeleteNote: (id: string) => void;
   events: CalendarEvent[];
   onAddEvent: (evt: Omit<CalendarEvent, 'id'>) => void;
+  onAddEventsBatch?: (items: Array<Omit<CalendarEvent, 'id'>>) => void;
   onDeleteEvent: (id: string) => void;
   calendarShareStatus: 'live' | 'login-needed' | 'school-needed';
   boardPosts: SchoolBoardPost[];
@@ -143,6 +147,7 @@ interface HomeroomDashboardProps {
   tasks: AdminTask[];
   onToggleTask: (id: string) => void;
   onAddTask: (title: string, department: string, dueDate: string) => void;
+  onUpdateTaskDueDate?: (id: string, dueDate: string) => void;
   onDeleteTask: (id: string) => void;
   meal: MealInfo;
   weeklyMeals: WeeklyMealDay[];
@@ -213,6 +218,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
   onDeleteNote,
   events,
   onAddEvent,
+  onAddEventsBatch,
   onDeleteEvent,
   calendarShareStatus,
   boardPosts,
@@ -226,6 +232,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
   tasks,
   onToggleTask,
   onAddTask,
+  onUpdateTaskDueDate,
   onDeleteTask,
   meal,
   weeklyMeals,
@@ -259,6 +266,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
   onExitLayoutEditMode,
   focusWidgetIds,
 }) => {
+  const [scheduleViewMode, setScheduleViewMode] = useState<'sheet' | 'shared'>('sheet');
   const schoolPrefix = schoolName && schoolName !== '학교를 선택하세요' ? `${schoolName} · ` : '';
   const profileSubtitle =
     teacherType === 'homeroom'
@@ -292,7 +300,18 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
   const [newEvtCat, setNewEvtCat] = useState<CalendarEvent['category']>('학교행사');
 
   // Task quick add
+  const localTodayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}-${String(now.getDate()).padStart(2, '0')}`;
   const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [newTaskDate, setNewTaskDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate()
+    ).padStart(2, '0')}`;
+  });
+  const [editingTaskDateId, setEditingTaskDateId] = useState<string | null>(null);
 
   // Today's meal card inline visibility customization (persisted in localStorage)
   const [isEditingMealCard, setIsEditingMealCard] = useState(false);
@@ -494,7 +513,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
     onAddTask(
       newTaskTitle.trim(),
       teacherType === 'homeroom' ? '담임업무' : `${specialistSubject} 전담`,
-      new Date().toISOString().slice(0, 10)
+      newTaskDate || localTodayIso
     );
     setNewTaskTitle('');
   };
@@ -512,6 +531,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
               timetable: set.has('timetable'),
               dailySchedule: set.has('dailySchedule'),
               miniTools: set.has('miniTools'),
+              todaySchedule: set.has('todaySchedule'),
               schedule: set.has('schedule'),
               board: set.has('board'),
               meal: set.has('meal'),
@@ -527,6 +547,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
             timetable: visibleWidgets.timetable,
             dailySchedule: visibleWidgets.dailySchedule,
             miniTools: visibleWidgets.miniTools,
+            todaySchedule: visibleWidgets.todaySchedule,
             schedule: visibleWidgets.schedule,
             board: visibleWidgets.board,
             meal: visibleWidgets.meal,
@@ -1027,6 +1048,18 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
         </div>
         );
 
+      case 'todaySchedule':
+        return (
+          <TodayScheduleWidgetCard
+            now={now}
+            events={events}
+            tasks={homeroomTasks}
+            onAddEvent={onAddEvent}
+            onDeleteEvent={onDeleteEvent}
+            onToggleTask={onToggleTask}
+          />
+        );
+
       case 'schedule':
         return (
         <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
@@ -1051,132 +1084,176 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
                   : '학교 선택 및 로그인 시 같은 학교 교직원과 학사일정이 공유됩니다'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowEventForm((v) => !v)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              일정 추가
-            </button>
-          </div>
-
-          {showEventForm && (
-            <form
-              onSubmit={handleSubmitEvent}
-              className="mt-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2"
-            >
-              <input
-                value={newEvtTitle}
-                onChange={(e) => setNewEvtTitle(e.target.value)}
-                placeholder="행사·회의·연수 제목 입력"
-                className="w-full px-3 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-              />
-              <div className="flex items-center gap-2">
-                <input
-                  type="date"
-                  value={newEvtDate}
-                  onChange={(e) => setNewEvtDate(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                />
-                <select
-                  value={newEvtCat}
-                  onChange={(e) => setNewEvtCat(e.target.value as CalendarEvent['category'])}
-                  className="px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                >
-                  <option value="학교행사">학교행사</option>
-                  <option value="학년회의">학년회의</option>
-                  <option value="공개수업">공개수업</option>
-                  <option value="연수">연수</option>
-                </select>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg">
                 <button
-                  type="submit"
-                  className="ml-auto px-3 py-1.5 text-xs font-medium rounded-md bg-teal-700 text-white hover:bg-teal-800 whitespace-nowrap"
-                >
-                  등록
-                </button>
-              </div>
-            </form>
-          )}
-
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/80 mt-2">
-            {homeroomEvents.length === 0 ? (
-              <div className="py-7 text-center text-xs text-slate-400">
-                <p>등록된 학사일정이 없습니다.</p>
-                <p className="mt-1 text-[11px]">
-                  대시보드 설정에서 학교 NEIS 동기화를 실행하거나 &apos;일정 추가&apos;를 이용해 주세요.
-                </p>
-              </div>
-            ) : (
-            homeroomEvents.map((evt) => {
-              const dday = getDDayInfo(evt.date);
-              return (
-                <div
-                  key={evt.id}
-                  className={`py-3 flex items-center justify-between gap-4 transition-opacity ${
-                    dday.isPast ? 'opacity-45' : ''
+                  type="button"
+                  onClick={() => setScheduleViewMode('sheet')}
+                  className={`px-2 py-1 text-[11px] font-semibold rounded-md whitespace-nowrap transition-colors ${
+                    scheduleViewMode === 'sheet'
+                      ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <p
-                      className={`text-sm font-medium text-slate-900 dark:text-slate-100 truncate ${
-                        dday.isPast ? 'line-through' : ''
-                      }`}
+                  시트 일정
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScheduleViewMode('shared')}
+                  className={`px-2 py-1 text-[11px] font-semibold rounded-md whitespace-nowrap transition-colors ${
+                    scheduleViewMode === 'shared'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  공유 D-Day ({homeroomEvents.length})
+                </button>
+              </div>
+              {scheduleViewMode === 'shared' && (
+                <button
+                  type="button"
+                  onClick={() => setShowEventForm((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  일정 추가
+                </button>
+              )}
+            </div>
+          </div>
+
+          {scheduleViewMode === 'sheet' ? (
+            <SheetSchedulePanel
+              now={now}
+              existingEvents={events}
+              onImportEventsToCalendar={(items) => {
+                if (onAddEventsBatch) {
+                  onAddEventsBatch(items);
+                } else {
+                  items.forEach((ev) => onAddEvent(ev));
+                }
+              }}
+            />
+          ) : (
+            <>
+              {showEventForm && (
+                <form
+                  onSubmit={handleSubmitEvent}
+                  className="mt-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2"
+                >
+                  <input
+                    value={newEvtTitle}
+                    onChange={(e) => setNewEvtTitle(e.target.value)}
+                    placeholder="행사·회의·연수 제목 입력"
+                    className="w-full px-3 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="date"
+                      value={newEvtDate}
+                      onChange={(e) => setNewEvtDate(e.target.value)}
+                      className="px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    />
+                    <select
+                      value={newEvtCat}
+                      onChange={(e) => setNewEvtCat(e.target.value as CalendarEvent['category'])}
+                      className="px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                     >
-                      {evt.title}
-                    </p>
-                    <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      <span className="font-mono tabular-nums">{evt.date}</span>
-                      {evt.time && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">{evt.time}</span>
-                        </>
-                      )}
-                      <span aria-hidden="true">·</span>
-                      <span>{evt.category}</span>
-                      {evt.location && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate">{evt.location}</span>
-                        </>
-                      )}
-                      {evt.createdByName && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate text-teal-700/80 dark:text-teal-400/80">
-                            {evt.createdByName}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <div
-                      className={`font-mono tabular-nums text-xs font-semibold ${
-                        dday.isToday
-                          ? 'text-teal-700 dark:text-teal-300'
-                          : dday.isPast
-                          ? 'text-slate-400 dark:text-slate-500'
-                          : 'text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      {dday.label}
-                    </div>
+                      <option value="학교행사">학교행사</option>
+                      <option value="학년회의">학년회의</option>
+                      <option value="공개수업">공개수업</option>
+                      <option value="연수">연수</option>
+                    </select>
                     <button
-                      type="button"
-                      onClick={() => onDeleteEvent(evt.id)}
-                      title="일정 삭제"
-                      className="p-1 text-slate-300 dark:text-slate-600 hover:text-rose-600 dark:hover:text-rose-400"
+                      type="submit"
+                      className="ml-auto px-3 py-1.5 text-xs font-medium rounded-md bg-teal-700 text-white hover:bg-teal-800 whitespace-nowrap"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      등록
                     </button>
                   </div>
-                </div>
-              );
-            })
-            )}
-          </div>
+                </form>
+              )}
+
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80 mt-2">
+                {homeroomEvents.length === 0 ? (
+                  <div className="py-7 text-center text-xs text-slate-400">
+                    <p>등록된 공유 학사일정이 없습니다.</p>
+                    <p className="mt-1 text-[11px]">
+                      상단 &apos;시트 일정&apos;에서 일괄 반영하거나 &apos;일정 추가&apos;를 이용해 주세요.
+                    </p>
+                  </div>
+                ) : (
+                homeroomEvents.map((evt) => {
+                  const dday = getDDayInfo(evt.date);
+                  return (
+                    <div
+                      key={evt.id}
+                      className={`py-3 flex items-center justify-between gap-4 transition-opacity ${
+                        dday.isPast ? 'opacity-45' : ''
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p
+                          className={`text-sm font-medium text-slate-900 dark:text-slate-100 truncate ${
+                            dday.isPast ? 'line-through' : ''
+                          }`}
+                        >
+                          {evt.title}
+                        </p>
+                        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          <span className="font-mono tabular-nums">{evt.date}</span>
+                          {evt.time && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">{evt.time}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span>{evt.category}</span>
+                          {evt.location && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="truncate">{evt.location}</span>
+                            </>
+                          )}
+                          {evt.createdByName && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="truncate text-teal-700/80 dark:text-teal-400/80">
+                                {evt.createdByName}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <div
+                          className={`font-mono tabular-nums text-xs font-semibold ${
+                            dday.isToday
+                              ? 'text-teal-700 dark:text-teal-300'
+                              : dday.isPast
+                              ? 'text-slate-400 dark:text-slate-500'
+                              : 'text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {dday.label}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteEvent(evt.id)}
+                          title="일정 삭제"
+                          className="p-1 text-slate-300 dark:text-slate-600 hover:text-rose-600 dark:hover:text-rose-400"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+                )}
+              </div>
+            </>
+          )}
         </div>
         );
 
@@ -1853,19 +1930,43 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
             </span>
           </div>
 
-          <form onSubmit={handleSubmitTask} className="flex items-center gap-1.5 mt-3">
-            <input
-              value={newTaskTitle}
-              onChange={(e) => setNewTaskTitle(e.target.value)}
-              placeholder="새 업무 또는 제출 마감 입력 후 Enter"
-              className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-600"
-            />
-            <button
-              type="submit"
-              className="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-teal-700 text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
-            >
-              추가
-            </button>
+          <form onSubmit={handleSubmitTask} className="mt-3 space-y-1.5">
+            <div className="flex items-center gap-1.5">
+              <input
+                value={newTaskTitle}
+                onChange={(e) => setNewTaskTitle(e.target.value)}
+                placeholder="새 업무 또는 제출 마감 입력 후 Enter"
+                className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-600"
+              />
+              <button
+                type="submit"
+                className="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-teal-700 text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
+              >
+                추가
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <label className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                <Calendar className="w-3 h-3" />
+                <span>마감일</span>
+              </label>
+              <input
+                type="date"
+                value={newTaskDate}
+                onChange={(e) => setNewTaskDate(e.target.value)}
+                aria-label="할 일 마감 날짜"
+                className="px-2 py-1 text-[11px] font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-teal-600"
+              />
+              {newTaskDate !== localTodayIso && (
+                <button
+                  type="button"
+                  onClick={() => setNewTaskDate(localTodayIso)}
+                  className="px-1.5 py-0.5 text-[10px] font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  오늘
+                </button>
+              )}
+            </div>
           </form>
 
           <div className="divide-y divide-slate-100 dark:divide-slate-800/80 mt-2">
@@ -1876,6 +1977,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
             ) : (
             homeroomTasks.map((task) => {
               const dday = getDDayInfo(task.dueDate);
+              const isEditingDate = editingTaskDateId === task.id;
               return (
                 <div
                   key={task.id}
@@ -1900,18 +2002,50 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
                     >
                       {task.title}
                     </p>
-                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                       <span>{task.department}</span>
                       <span>·</span>
-                      <span
-                        className={`font-mono tabular-nums ${
-                          !task.completed && dday.isToday
-                            ? 'text-red-700 dark:text-red-400 font-semibold'
-                            : ''
-                        }`}
-                      >
-                        {dday.isToday ? `오늘 ${task.dueTime || '마감'}` : task.dueDate}
-                      </span>
+                      {isEditingDate && onUpdateTaskDueDate ? (
+                        <input
+                          type="date"
+                          value={task.dueDate}
+                          autoFocus
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              onUpdateTaskDueDate(task.id, e.target.value);
+                            }
+                            setEditingTaskDateId(null);
+                          }}
+                          onBlur={() => setEditingTaskDateId(null)}
+                          className="px-1.5 py-0.5 text-[11px] font-mono rounded border border-teal-500 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100 focus:outline-none"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onUpdateTaskDueDate) setEditingTaskDateId(task.id);
+                          }}
+                          title={onUpdateTaskDueDate ? '클릭하여 마감 날짜 변경' : undefined}
+                          className={`inline-flex items-center gap-1 font-mono tabular-nums rounded px-1 -mx-1 transition-colors ${
+                            onUpdateTaskDueDate
+                              ? 'hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer'
+                              : 'cursor-default'
+                          } ${
+                            !task.completed && (dday.isToday || dday.isPast)
+                              ? 'text-red-700 dark:text-red-400 font-semibold'
+                              : ''
+                          }`}
+                        >
+                          <span>
+                            {task.dueDate}
+                            {dday.isToday
+                              ? ` (${task.dueTime ? `오늘 ${task.dueTime}` : '오늘'})`
+                              : dday.label
+                              ? ` (${dday.label})`
+                              : ''}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   </div>
                   <button

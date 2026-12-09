@@ -230,6 +230,7 @@ export const DEFAULT_DASHBOARD_VISIBILITY: DashboardVisibility = {
   timetable: true,
   dailySchedule: true,
   miniTools: true,
+  todaySchedule: true,
   schedule: true,
   board: true,
   meal: true,
@@ -238,6 +239,7 @@ export const DEFAULT_DASHBOARD_VISIBILITY: DashboardVisibility = {
   tasks: true,
   portals: true,
   adminKpi: true,
+  adminTimetable: true,
   adminSchedule: true,
   adminStaff: true,
   adminDocs: true,
@@ -246,6 +248,7 @@ export const DEFAULT_DASHBOARD_VISIBILITY: DashboardVisibility = {
 
 export const DEFAULT_HOMEROOM_TAB_WIDGETS: Record<string, HomeroomWidgetId[]> = {
   dashboard: [
+    'todaySchedule',
     'schedule',
     'attendanceNotes',
     'tasks',
@@ -259,7 +262,7 @@ export const DEFAULT_HOMEROOM_TAB_WIDGETS: Record<string, HomeroomWidgetId[]> = 
     'miniTools',
     'weeklyMeal',
   ],
-  calendar: ['schedule', 'dailySchedule', 'clock'],
+  calendar: ['todaySchedule', 'schedule', 'dailySchedule', 'clock'],
   attendance: ['attendanceNotes', 'miniTools'],
   tasks: ['tasks', 'stickyMemo', 'board'],
   timetable: ['timetable', 'dailySchedule', 'miniTools', 'clock'],
@@ -269,9 +272,11 @@ export const DEFAULT_HOMEROOM_TAB_WIDGETS: Record<string, HomeroomWidgetId[]> = 
 export const DEFAULT_ADMIN_TAB_WIDGETS: Record<string, AdminWidgetId[]> = {
   dashboard: [
     'adminKpi',
+    'todaySchedule',
     'adminSchedule',
     'adminStaff',
     'adminDocs',
+    'adminTimetable',
     'stickyMemo',
     'dailySchedule',
     'weeklyMeal',
@@ -279,10 +284,10 @@ export const DEFAULT_ADMIN_TAB_WIDGETS: Record<string, AdminWidgetId[]> = {
     'adminOps',
     'clock',
   ],
-  calendar: ['adminSchedule', 'dailySchedule', 'clock'],
+  calendar: ['todaySchedule', 'adminSchedule', 'dailySchedule', 'clock'],
   attendance: ['adminStaff', 'adminSchedule'],
   tasks: ['adminDocs', 'stickyMemo', 'board', 'adminOps'],
-  timetable: ['dailySchedule', 'clock'],
+  timetable: ['adminTimetable', 'dailySchedule', 'clock'],
   meals: ['weeklyMeal'],
 };
 
@@ -361,14 +366,14 @@ export const DEFAULT_DAILY_SCHEDULE_NOTES: string[] = [
 
 export const DEFAULT_HOMEROOM_LAYOUT: HomeroomWidgetId[][] = [
   ['clock', 'stickyMemo', 'timetable', 'dailySchedule', 'miniTools'],
-  ['schedule', 'board', 'meal', 'weeklyMeal'],
+  ['todaySchedule', 'schedule', 'board', 'meal', 'weeklyMeal'],
   ['attendanceNotes', 'tasks', 'portals'],
 ];
 
 export const DEFAULT_ADMIN_LAYOUT: AdminWidgetId[][] = [
   ['adminKpi'],
   ['clock', 'stickyMemo', 'dailySchedule', 'board'],
-  ['adminSchedule', 'weeklyMeal'],
+  ['todaySchedule', 'adminTimetable', 'adminSchedule', 'weeklyMeal'],
   ['adminStaff', 'adminDocs', 'adminOps'],
 ];
 

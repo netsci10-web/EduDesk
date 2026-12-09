@@ -393,9 +393,25 @@
           "type": "string",
           "maxLength": 30
         },
+        "address": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "parentName": {
+          "type": "string",
+          "maxLength": 40
+        },
         "parentPhone": {
           "type": "string",
           "maxLength": 30
+        },
+        "guardians": {
+          "type": "array",
+          "maxItems": 6
+        },
+        "schoolSiblings": {
+          "type": "string",
+          "maxLength": 80
         },
         "memo": {
           "type": "string",

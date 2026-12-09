@@ -44,9 +44,16 @@ interface CatalogWidgetItem {
 
 export const HOMEROOM_WIDGET_CATALOG: CatalogWidgetItem[] = [
   {
+    id: 'todaySchedule',
+    visibilityKey: 'todaySchedule',
+    label: '오늘의 일정 위젯',
+    desc: '오늘 구글 시트 일정·중점사항·오늘 마감 할 일·내일 예정 한눈에 보기',
+    category: '행정·일정',
+  },
+  {
     id: 'schedule',
     visibilityKey: 'schedule',
-    label: '오늘의 학사일정 · D-Day',
+    label: '이번 주 학사일정 · D-Day',
     desc: '오늘·이번 주 학사일정, 학교 공유 행사 및 회의 일정',
     category: '행정·일정',
   },
@@ -146,6 +153,13 @@ export const ADMIN_WIDGET_CATALOG: CatalogWidgetItem[] = [
     category: '행정·일정',
   },
   {
+    id: 'todaySchedule',
+    visibilityKey: 'todaySchedule',
+    label: '오늘의 일정 위젯',
+    desc: '오늘 구글 시트 일정·중점사항·오늘 마감 할 일·내일 예정 한눈에 보기',
+    category: '행정·일정',
+  },
+  {
     id: 'adminSchedule',
     visibilityKey: 'adminSchedule',
     label: '통합 학교 일정 · 외부 방문객',
@@ -178,6 +192,13 @@ export const ADMIN_WIDGET_CATALOG: CatalogWidgetItem[] = [
     visibilityKey: 'dailySchedule',
     label: '일과 운영표 (시정표)',
     desc: '학교 공통 시정 운영 시간 및 방송 안내 메모',
+    category: '수업·시간표',
+  },
+  {
+    id: 'adminTimetable',
+    visibilityKey: 'adminTimetable',
+    label: '전교 당일 시간표 모음 (NEIS 연동)',
+    desc: '전 학년·학급 1~6교시 당일 실시간 시간표 일괄 조회 및 교과 검색',
     category: '수업·시간표',
   },
   {

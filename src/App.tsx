@@ -718,17 +718,44 @@ function DashboardShell() {
   useEffect(() => {
     setSettings((prev) => {
       const isFirstStickyMemoMigration = prev.visibleWidgets?.stickyMemo === undefined;
+      const isFirstAdminTimetableMigration = prev.visibleWidgets?.adminTimetable === undefined;
+      const isFirstTodayScheduleMigration = prev.visibleWidgets?.todaySchedule === undefined;
       const prevTabCfg = prev.tabWidgetConfig ?? DEFAULT_TAB_WIDGET_CONFIG;
-      const nextHomeroomDashboard = prevTabCfg.homeroom?.dashboard
+      let nextHomeroomDashboard = prevTabCfg.homeroom?.dashboard
         ? isFirstStickyMemoMigration && !prevTabCfg.homeroom.dashboard.includes('stickyMemo')
           ? [...prevTabCfg.homeroom.dashboard, 'stickyMemo' as HomeroomWidgetId]
           : prevTabCfg.homeroom.dashboard
         : DEFAULT_HOMEROOM_TAB_WIDGETS.dashboard;
-      const nextAdminDashboard = prevTabCfg.admin?.dashboard
+      if (isFirstTodayScheduleMigration && !nextHomeroomDashboard.includes('todaySchedule')) {
+        nextHomeroomDashboard = ['todaySchedule' as HomeroomWidgetId, ...nextHomeroomDashboard];
+      }
+      let nextHomeroomCalendarTab =
+        prevTabCfg.homeroom?.calendar ?? DEFAULT_HOMEROOM_TAB_WIDGETS.calendar;
+      if (isFirstTodayScheduleMigration && !nextHomeroomCalendarTab.includes('todaySchedule')) {
+        nextHomeroomCalendarTab = ['todaySchedule' as HomeroomWidgetId, ...nextHomeroomCalendarTab];
+      }
+
+      let nextAdminDashboard = prevTabCfg.admin?.dashboard
         ? isFirstStickyMemoMigration && !prevTabCfg.admin.dashboard.includes('stickyMemo')
           ? [...prevTabCfg.admin.dashboard, 'stickyMemo' as AdminWidgetId]
           : prevTabCfg.admin.dashboard
         : DEFAULT_ADMIN_TAB_WIDGETS.dashboard;
+      if (isFirstTodayScheduleMigration && !nextAdminDashboard.includes('todaySchedule')) {
+        nextAdminDashboard = ['todaySchedule' as AdminWidgetId, ...nextAdminDashboard];
+      }
+      if (isFirstAdminTimetableMigration && !nextAdminDashboard.includes('adminTimetable')) {
+        nextAdminDashboard = [...nextAdminDashboard, 'adminTimetable' as AdminWidgetId];
+      }
+      let nextAdminCalendarTab =
+        prevTabCfg.admin?.calendar ?? DEFAULT_ADMIN_TAB_WIDGETS.calendar;
+      if (isFirstTodayScheduleMigration && !nextAdminCalendarTab.includes('todaySchedule')) {
+        nextAdminCalendarTab = ['todaySchedule' as AdminWidgetId, ...nextAdminCalendarTab];
+      }
+      let nextAdminTimetableTab =
+        prevTabCfg.admin?.timetable ?? DEFAULT_ADMIN_TAB_WIDGETS.timetable;
+      if (isFirstAdminTimetableMigration && !nextAdminTimetableTab.includes('adminTimetable')) {
+        nextAdminTimetableTab = ['adminTimetable' as AdminWidgetId, ...nextAdminTimetableTab];
+      }
 
       return {
         ...DEFAULT_SETTINGS,
@@ -742,11 +769,14 @@ function DashboardShell() {
             ...DEFAULT_HOMEROOM_TAB_WIDGETS,
             ...prevTabCfg.homeroom,
             dashboard: nextHomeroomDashboard,
+            calendar: nextHomeroomCalendarTab,
           },
           admin: {
             ...DEFAULT_ADMIN_TAB_WIDGETS,
             ...prevTabCfg.admin,
             dashboard: nextAdminDashboard,
+            calendar: nextAdminCalendarTab,
+            timetable: nextAdminTimetableTab,
           },
         },
       };
@@ -1190,9 +1220,10 @@ function DashboardShell() {
 
   const handleAddEvent = (evt: Omit<CalendarEvent, 'id'>) => {
     const authorName = cloudUser?.displayName || '교직원';
+    const uniqueSuffix = Math.random().toString(36).slice(2, 8);
     const created: CalendarEvent = {
       ...evt,
-      id: `evt-${Date.now()}`,
+      id: `evt-${Date.now()}-${uniqueSuffix}`,
       createdByName: cloudUser ? authorName : undefined,
       source: 'manual',
     };
@@ -1209,6 +1240,50 @@ function DashboardShell() {
         void ensureAndSave().catch(() => {});
       } else {
         void saveCalendarEventToCloud(cloudUser.uid, created).catch(() => {});
+      }
+    }
+  };
+
+  const handleAddEventsBatch = (items: Array<Omit<CalendarEvent, 'id'>>) => {
+    if (items.length === 0) return;
+    const authorName = cloudUser?.displayName || '교직원';
+    const baseTs = Date.now();
+    const batchRand = Math.random().toString(36).slice(2, 6);
+    const createdList: CalendarEvent[] = items.map((evt, idx) => ({
+      ...evt,
+      id: `evt-${baseTs}-${idx}-${batchRand}`,
+      createdByName: cloudUser ? authorName : undefined,
+      source: evt.source === 'neis' ? 'neis' : 'manual',
+    }));
+
+    setEvents((prev) => {
+      const existingKeys = new Set(prev.map((e) => `${e.date}::${e.title.trim()}`));
+      const uniqueNew = createdList.filter((e) => !existingKeys.has(`${e.date}::${e.title.trim()}`));
+      return uniqueNew.length > 0 ? [...prev, ...uniqueNew] : prev;
+    });
+
+    if (cloudUser && profileReady) {
+      if (currentSchoolId) {
+        const ensureAndSaveBatch = async () => {
+          if (cloudReadySchoolId !== currentSchoolId) {
+            await saveTeacherConfigToCloud(cloudUser.uid, settings, neisConfig);
+            setCloudReadySchoolId(currentSchoolId);
+          }
+          await saveSchoolCalendarEventsBatchToCloud(
+            currentSchoolId,
+            cloudUser.uid,
+            authorName,
+            createdList
+          );
+        };
+        void ensureAndSaveBatch().catch(() => {});
+      } else {
+        const saveSequentially = async () => {
+          for (const created of createdList) {
+            await saveCalendarEventToCloud(cloudUser.uid, created);
+          }
+        };
+        void saveSequentially().catch(() => {});
       }
     }
   };
@@ -1284,7 +1359,7 @@ function DashboardShell() {
 
   const handleAddTask = (title: string, department: string, dueDate: string) => {
     const created: AdminTask = {
-      id: `task-${Date.now()}`,
+      id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       title,
       department,
       assignee: cloudUser?.displayName || '담임교사',
@@ -1297,6 +1372,20 @@ function DashboardShell() {
     setTasks((prev) => [created, ...prev]);
     if (cloudUser && profileReady) {
       void saveTaskToCloud(cloudUser.uid, created).catch(() => {});
+    }
+  };
+
+  const handleUpdateTaskDueDate = (id: string, dueDate: string) => {
+    let updatedTask: AdminTask | null = null;
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== id) return t;
+        updatedTask = { ...t, dueDate };
+        return updatedTask;
+      })
+    );
+    if (cloudUser && profileReady && updatedTask) {
+      void saveTaskToCloud(cloudUser.uid, updatedTask).catch(() => {});
     }
   };
 
@@ -3026,6 +3115,8 @@ function DashboardShell() {
                     }
                     onToggleTask={handleToggleTask}
                     onAddTask={handleAddTask}
+                    onAddEvent={handleAddEvent}
+                    onDeleteEvent={handleDeleteEvent}
                     onNavigateTab={(tab) => {
                       setActiveNavTab(tab);
                       setCustomBoardView(false);
@@ -3036,6 +3127,9 @@ function DashboardShell() {
                     onToggleClockOnly={toggleClockOnlyMode}
                     clockPrefs={clockPrefs}
                     onUpdateClockPrefs={updateClockPrefs}
+                    neisConfig={neisConfig}
+                    schoolYear={settings.schoolYear}
+                    semester={settings.semester}
                   />
                 ) : settings.role === 'homeroom' ? (
                   <HomeroomDashboard
@@ -3062,6 +3156,7 @@ function DashboardShell() {
                     onDeleteNote={handleDeleteNote}
                     events={events}
                     onAddEvent={handleAddEvent}
+                    onAddEventsBatch={handleAddEventsBatch}
                     onDeleteEvent={handleDeleteEvent}
                     calendarShareStatus={calendarShareStatus}
                     boardPosts={schoolBoardPosts}
@@ -3075,6 +3170,7 @@ function DashboardShell() {
                     tasks={tasks}
                     onToggleTask={handleToggleTask}
                     onAddTask={handleAddTask}
+                    onUpdateTaskDueDate={handleUpdateTaskDueDate}
                     onDeleteTask={handleDeleteTask}
                     meal={meal}
                     weeklyMeals={weeklyMeals}
@@ -3117,8 +3213,13 @@ function DashboardShell() {
                   <AdminDashboard
                     schoolName={neisConfig.schoolName}
                     schoolPhone={neisConfig.phone}
+                    neisConfig={neisConfig}
+                    schoolYear={settings.schoolYear}
+                    semester={settings.semester}
+                    activePeriod={liveScheduleStatus.periodNumber ?? settings.simulatedPeriod}
                     events={events}
                     onAddEvent={handleAddEvent}
+                    onAddEventsBatch={handleAddEventsBatch}
                     onDeleteEvent={handleDeleteEvent}
                     calendarShareStatus={calendarShareStatus}
                     boardPosts={schoolBoardPosts}
