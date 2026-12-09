@@ -527,26 +527,40 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
 
   const hasAnyVisible = Object.values(visibleMap).some(Boolean);
 
-  const effectiveColCount: DashboardColumnCount = useMemo(() => {
-    if (focusWidgetIds !== undefined) {
-      return focusWidgetIds.length <= 1 && !layoutEditMode ? 1 : 2;
-    }
-    return columnCount;
-  }, [focusWidgetIds, columnCount, layoutEditMode]);
+  const effectiveColCount: DashboardColumnCount = columnCount;
 
   const normalizedCols = useMemo(() => {
-    if (focusWidgetIds !== undefined) {
-      if (focusWidgetIds.length <= 1 && !layoutEditMode) return [focusWidgetIds];
-      const left: HomeroomWidgetId[] = [];
-      const right: HomeroomWidgetId[] = [];
-      focusWidgetIds.forEach((id, i) => {
-        if (i % 2 === 0) left.push(id);
-        else right.push(id);
-      });
-      return [left, right];
+    const laneCount = Math.max(1, columnCount);
+    const result: HomeroomWidgetId[][] = Array.from({ length: laneCount }, () => []);
+    const seen = new Set<HomeroomWidgetId>();
+    if (Array.isArray(layoutColumns)) {
+      for (let i = 0; i < layoutColumns.length; i++) {
+        const col = layoutColumns[i];
+        if (!Array.isArray(col)) continue;
+        const targetIdx = Math.min(i, laneCount - 1);
+        for (const item of col) {
+          if (!seen.has(item)) {
+            seen.add(item);
+            result[targetIdx].push(item);
+          }
+        }
+      }
     }
-    return normalizeLayoutColumns(layoutColumns, DEFAULT_HOMEROOM_LAYOUT, columnCount);
-  }, [focusWidgetIds, layoutColumns, columnCount, layoutEditMode]);
+    const fallbackPool = focusWidgetIds ?? DEFAULT_HOMEROOM_LAYOUT.flat();
+    for (const item of fallbackPool) {
+      if (!seen.has(item)) {
+        seen.add(item);
+        let shortestIdx = 0;
+        for (let i = 1; i < laneCount; i++) {
+          if (result[i].length < result[shortestIdx].length) {
+            shortestIdx = i;
+          }
+        }
+        result[shortestIdx].push(item);
+      }
+    }
+    return result;
+  }, [focusWidgetIds, layoutColumns, columnCount]);
 
   const lanes: DashboardLaneConfig[] = useMemo(() => {
     const laneNamesByCount: Record<DashboardColumnCount, string[]> = {
@@ -1902,8 +1916,8 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
 
   return (
     <DashboardLayoutBoard<HomeroomWidgetId>
-      columns={focusWidgetIds !== undefined ? normalizedCols : layoutColumns}
-      defaultColumns={focusWidgetIds !== undefined ? normalizedCols : DEFAULT_HOMEROOM_LAYOUT}
+      columns={normalizedCols}
+      defaultColumns={normalizedCols}
       lanes={lanes}
       visibleMap={visibleMap}
       labels={HOMEROOM_WIDGET_LABELS}

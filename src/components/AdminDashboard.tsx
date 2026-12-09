@@ -417,29 +417,44 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const hasAnyVisible = Object.values(visibleMap).some(Boolean);
 
-  const effectiveBottomCount: DashboardColumnCount = useMemo(() => {
-    if (focusWidgetIds !== undefined) {
-      const nonKpiCount = focusWidgetIds.filter((id) => id !== 'adminKpi').length;
-      return nonKpiCount <= 1 && !layoutEditMode ? 1 : 2;
-    }
-    return columnCount;
-  }, [focusWidgetIds, columnCount, layoutEditMode]);
+  const effectiveBottomCount: DashboardColumnCount = columnCount;
 
   const normalizedCols = useMemo(() => {
-    if (focusWidgetIds !== undefined) {
-      const top = focusWidgetIds.filter((id) => id === 'adminKpi');
-      const rest = focusWidgetIds.filter((id) => id !== 'adminKpi');
-      if (rest.length <= 1 && !layoutEditMode) return [top, rest];
-      const left: AdminWidgetId[] = [];
-      const right: AdminWidgetId[] = [];
-      rest.forEach((id, i) => {
-        if (i % 2 === 0) left.push(id);
-        else right.push(id);
-      });
-      return [top, left, right];
+    const laneCount = 1 + Math.max(1, columnCount);
+    const result: AdminWidgetId[][] = Array.from({ length: laneCount }, () => []);
+    const seen = new Set<AdminWidgetId>();
+    if (Array.isArray(layoutColumns)) {
+      for (let i = 0; i < layoutColumns.length; i++) {
+        const col = layoutColumns[i];
+        if (!Array.isArray(col)) continue;
+        const targetIdx = Math.min(i, laneCount - 1);
+        for (const item of col) {
+          if (!seen.has(item)) {
+            seen.add(item);
+            result[targetIdx].push(item);
+          }
+        }
+      }
     }
-    return normalizeLayoutColumns(layoutColumns, DEFAULT_ADMIN_LAYOUT, 1 + columnCount);
-  }, [focusWidgetIds, layoutColumns, columnCount, layoutEditMode]);
+    const fallbackPool = focusWidgetIds ?? DEFAULT_ADMIN_LAYOUT.flat();
+    for (const item of fallbackPool) {
+      if (!seen.has(item)) {
+        seen.add(item);
+        if (item === 'adminKpi' && (!Array.isArray(layoutColumns) || layoutColumns.length === 0)) {
+          result[0].push(item);
+        } else {
+          let shortestIdx = 1;
+          for (let i = 2; i < laneCount; i++) {
+            if (result[i].length < result[shortestIdx].length) {
+              shortestIdx = i;
+            }
+          }
+          result[shortestIdx].push(item);
+        }
+      }
+    }
+    return result;
+  }, [focusWidgetIds, layoutColumns, columnCount]);
 
   const lanes: DashboardLaneConfig[] = useMemo(() => {
     const bottomNamesByCount: Record<DashboardColumnCount, string[]> = {
@@ -1553,8 +1568,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   return (
     <div className="space-y-5">
       <DashboardLayoutBoard<AdminWidgetId>
-        columns={focusWidgetIds !== undefined ? normalizedCols : layoutColumns}
-        defaultColumns={focusWidgetIds !== undefined ? normalizedCols : DEFAULT_ADMIN_LAYOUT}
+        columns={normalizedCols}
+        defaultColumns={normalizedCols}
         lanes={lanes}
         visibleMap={visibleMap}
         labels={ADMIN_WIDGET_LABELS}

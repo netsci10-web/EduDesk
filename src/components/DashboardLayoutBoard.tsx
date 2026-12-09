@@ -360,9 +360,9 @@ export function DashboardLayoutBoard<T extends string>({
         <div className="mb-4 px-4 py-2.5 rounded-xl border border-teal-300 dark:border-teal-800 bg-teal-50/90 dark:bg-teal-950/50 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-teal-950 dark:text-teal-100">
             <LayoutGrid className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
-            <span className="font-semibold">대시보드 배치 편집 모드</span>
+            <span className="font-semibold">배치 편집</span>
             <span className="text-teal-800/80 dark:text-teal-300/80 hidden sm:inline">
-              · 위젯을 마우스로 드래그하거나 화살표로 옮겨 겹침 없이 자유롭게 배치하세요
+              · 위젯을 마우스로 드래그하거나 화살표로 옮겨 이 메뉴의 배치를 자유롭게 편집하세요
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">

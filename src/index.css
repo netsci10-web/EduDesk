@@ -6,6 +6,194 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+:root,
+html[data-theme="day-classic"] {
+  --edudesk-canvas: #F5F7FA;
+}
+
+/* 주간 테마 2: 교실 칠판 그린 (Classroom Sage) */
+html[data-theme="day-chalkboard"] {
+  --edudesk-canvas: #EEF5F1;
+  --color-white: #FAFCFB;
+  --color-slate-50: #F2F8F4;
+  --color-slate-100: #E4EFE9;
+  --color-slate-200: #C9DDD2;
+  --color-slate-300: #A5C4B4;
+  --color-slate-500: #4A6B5B;
+  --color-slate-600: #355445;
+  --color-slate-700: #233E31;
+  --color-slate-800: #162B21;
+  --color-slate-900: #0D2218;
+  --color-blue-50: #E6F4F1;
+  --color-blue-100: #CCE9E2;
+  --color-blue-200: #99D3C5;
+  --color-blue-400: #2DD4BF;
+  --color-blue-500: #14B8A6;
+  --color-blue-600: #0F766E;
+  --color-blue-700: #115E59;
+  --color-teal-50: #E6F4F1;
+  --color-teal-600: #0F766E;
+  --color-teal-700: #115E59;
+  --color-teal-800: #134E4A;
+}
+
+/* 주간 테마 3: 따뜻한 원목 교탁 (Warm Paper & Wood) */
+html[data-theme="day-warm-paper"] {
+  --edudesk-canvas: #F7F1E5;
+  --color-white: #FFFDF9;
+  --color-slate-50: #FAF5EC;
+  --color-slate-100: #F2E9DA;
+  --color-slate-200: #E4D5BE;
+  --color-slate-300: #CFB99A;
+  --color-slate-500: #786651;
+  --color-slate-600: #5E4E3B;
+  --color-slate-700: #463828;
+  --color-slate-800: #31261A;
+  --color-slate-900: #21180F;
+  --color-blue-50: #FEF3E2;
+  --color-blue-100: #FDE4BF;
+  --color-blue-200: #F9C784;
+  --color-blue-400: #FB923C;
+  --color-blue-500: #EA580C;
+  --color-blue-600: #C2410C;
+  --color-blue-700: #9A3412;
+  --color-teal-50: #FEF3E2;
+  --color-teal-600: #C2410C;
+  --color-teal-700: #9A3412;
+  --color-teal-800: #7C2D12;
+}
+
+/* 주간 테마 4: 봄날의 교정 (Spring Blossom) */
+html[data-theme="day-sakura"] {
+  --edudesk-canvas: #FCF2F5;
+  --color-white: #FFFFFF;
+  --color-slate-50: #FDF7F9;
+  --color-slate-100: #F9EBF0;
+  --color-slate-200: #F1D4DF;
+  --color-slate-300: #E4B5C7;
+  --color-slate-500: #7A5463;
+  --color-slate-600: #613E4C;
+  --color-slate-700: #4A2B38;
+  --color-slate-800: #351C26;
+  --color-slate-900: #241018;
+  --color-blue-50: #FFF1F2;
+  --color-blue-100: #FFE4E6;
+  --color-blue-200: #FECDD3;
+  --color-blue-400: #FB7185;
+  --color-blue-500: #F43F5E;
+  --color-blue-600: #E11D48;
+  --color-blue-700: #BE123C;
+  --color-teal-50: #FFF1F2;
+  --color-teal-600: #E11D48;
+  --color-teal-700: #BE123C;
+  --color-teal-800: #9F1239;
+}
+
+/* 주간 테마 5: 라벤더 노트 (Lavender Study) */
+html[data-theme="day-lavender"] {
+  --edudesk-canvas: #F3F2FA;
+  --color-white: #FDFCFF;
+  --color-slate-50: #F7F6FC;
+  --color-slate-100: #ECEAF7;
+  --color-slate-200: #DAD6EE;
+  --color-slate-300: #C0B9E0;
+  --color-slate-500: #5E587D;
+  --color-slate-600: #484266;
+  --color-slate-700: #342F4F;
+  --color-slate-800: #231F38;
+  --color-slate-900: #161326;
+  --color-blue-50: #EEF2FF;
+  --color-blue-100: #E0E7FF;
+  --color-blue-200: #C7D2FE;
+  --color-blue-400: #818CF8;
+  --color-blue-500: #6366F1;
+  --color-blue-600: #4F46E5;
+  --color-blue-700: #4338CA;
+  --color-teal-50: #EEF2FF;
+  --color-teal-600: #4F46E5;
+  --color-teal-700: #4338CA;
+  --color-teal-800: #3730A3;
+}
+
+/* 야간 테마 1: 미드나잇 슬레이트 (Midnight Slate) */
+html[data-theme="night-slate"] {
+  --edudesk-canvas: #020617;
+}
+
+/* 야간 테마 2: OLED 옵시디언 (OLED Obsidian) */
+html[data-theme="night-obsidian"] {
+  --edudesk-canvas: #000000;
+  --color-slate-950: #000000;
+  --color-slate-900: #0A0E14;
+  --color-slate-800: #161D26;
+  --color-slate-700: #25303F;
+  --color-blue-950: #042F2E;
+  --color-blue-600: #0891B2;
+  --color-blue-500: #06B6D4;
+  --color-blue-400: #22D3EE;
+  --color-blue-300: #67E8F9;
+  --color-teal-700: #0E7490;
+  --color-teal-600: #0891B2;
+  --color-teal-400: #22D3EE;
+}
+
+/* 야간 테마 3: 야간 칠판 포레스트 (Night Chalkboard) */
+html[data-theme="night-forest"] {
+  --edudesk-canvas: #04140F;
+  --color-slate-950: #04140F;
+  --color-slate-900: #09221A;
+  --color-slate-800: #11362A;
+  --color-slate-700: #1C4D3D;
+  --color-slate-400: #86B8A5;
+  --color-slate-300: #B4D8CA;
+  --color-blue-950: #022C22;
+  --color-blue-600: #059669;
+  --color-blue-500: #10B981;
+  --color-blue-400: #34D399;
+  --color-blue-300: #6EE7B7;
+  --color-teal-700: #047857;
+  --color-teal-600: #059669;
+  --color-teal-400: #34D399;
+}
+
+/* 야간 테마 4: 오로라 인디고 (Aurora Indigo) */
+html[data-theme="night-aurora"] {
+  --edudesk-canvas: #09081A;
+  --color-slate-950: #09081A;
+  --color-slate-900: #13112E;
+  --color-slate-800: #211E4A;
+  --color-slate-700: #322E6B;
+  --color-slate-400: #9E99C9;
+  --color-slate-300: #C5C1E6;
+  --color-blue-950: #1E1B4B;
+  --color-blue-600: #7C3AED;
+  --color-blue-500: #8B5CF6;
+  --color-blue-400: #A78BFA;
+  --color-blue-300: #C4B5FD;
+  --color-teal-700: #6D28D9;
+  --color-teal-600: #7C3AED;
+  --color-teal-400: #A78BFA;
+}
+
+/* 야간 테마 5: 에스프레소 앰버 (Warm Espresso) */
+html[data-theme="night-espresso"] {
+  --edudesk-canvas: #120D0A;
+  --color-slate-950: #120D0A;
+  --color-slate-900: #1D1510;
+  --color-slate-800: #2E221A;
+  --color-slate-700: #453328;
+  --color-slate-400: #B59F8E;
+  --color-slate-300: #D6C5B7;
+  --color-blue-950: #3B1D0A;
+  --color-blue-600: #D97706;
+  --color-blue-500: #F59E0B;
+  --color-blue-400: #FBBF24;
+  --color-blue-300: #FCD34D;
+  --color-teal-700: #B45309;
+  --color-teal-600: #D97706;
+  --color-teal-400: #FBBF24;
+}
+
 @layer base {
   html,
   body,

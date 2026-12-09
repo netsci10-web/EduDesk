@@ -206,3 +206,81 @@ export async function changeAdminPasscode(
   }
   return setNewAdminPasscode(newPasscode);
 }
+
+// ==========================================
+// 학생 관리 메뉴 암호 잠금 (Student Management Menu Lock)
+// ==========================================
+const STUDENT_MENU_AUTH_STORAGE_KEY = 'gyosiltalk_student_menu_auth_v1';
+const DEFAULT_STUDENT_SALT = 'gyosiltalk_student_salt_v1';
+const DEFAULT_STUDENT_HASH =
+  'c2ae066425853f62f5d77cd717e90b78e829e835ca7e2842ad0fcd3193a55bd6';
+
+function readStudentMenuRecord(): AdminPasscodeRecord | null {
+  try {
+    const raw = localStorage.getItem(STUDENT_MENU_AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AdminPasscodeRecord>;
+    if (
+      parsed &&
+      parsed.version === 1 &&
+      typeof parsed.initialized === 'boolean' &&
+      typeof parsed.salt === 'string' &&
+      typeof parsed.hash === 'string' &&
+      parsed.hash.length === 64
+    ) {
+      return parsed as AdminPasscodeRecord;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function getStudentMenuPasscodeStatus(): { initialized: boolean; updatedAt?: string } {
+  const rec = readStudentMenuRecord();
+  if (!rec || !rec.initialized) {
+    return { initialized: false };
+  }
+  return { initialized: true, updatedAt: rec.updatedAt };
+}
+
+export async function verifyStudentMenuPasscode(candidate: string): Promise<boolean> {
+  const rec = readStudentMenuRecord();
+  if (!rec || !rec.initialized) {
+    const digest = await sha256Hex(`${DEFAULT_STUDENT_SALT}:${candidate}`);
+    return constantTimeEqual(digest, DEFAULT_STUDENT_HASH);
+  }
+  const digest = await sha256Hex(`${rec.salt}:${candidate}`);
+  return constantTimeEqual(digest, rec.hash);
+}
+
+export async function setStudentMenuPasscode(
+  newPasscode: string,
+  currentPasscode?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const rec = readStudentMenuRecord();
+  if (rec && rec.initialized && currentPasscode !== undefined) {
+    const verified = await verifyStudentMenuPasscode(currentPasscode);
+    if (!verified) {
+      return { ok: false, error: '현재 학생 관리 메뉴 암호가 일치하지 않습니다.' };
+    }
+  }
+  if (newPasscode.length < 4 || newPasscode.length > 64) {
+    return { ok: false, error: '학생 관리 메뉴 암호는 4자 이상 64자 이하로 입력해 주세요.' };
+  }
+  const salt = generateSaltHex(16);
+  const hash = await sha256Hex(`${salt}:${newPasscode}`);
+  const record: AdminPasscodeRecord = {
+    version: 1,
+    initialized: true,
+    salt,
+    hash,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    localStorage.setItem(STUDENT_MENU_AUTH_STORAGE_KEY, JSON.stringify(record));
+    return { ok: true };
+  } catch {
+    return { ok: false, error: '학생 관리 메뉴 암호를 저장하지 못했습니다.' };
+  }
+}

@@ -223,6 +223,11 @@ export async function loadTeacherWorkspaceFromCloud(uid: string): Promise<Hydrat
         return {
           number: Number(d.number || 1),
           name: String(d.name || ''),
+          gender: d.gender === '남' || d.gender === '여' ? d.gender : undefined,
+          birthDate: d.birthDate ? String(d.birthDate) : undefined,
+          studentPhone: d.studentPhone ? String(d.studentPhone) : undefined,
+          parentPhone: d.parentPhone ? String(d.parentPhone) : undefined,
+          memo: d.memo ? String(d.memo) : undefined,
           attendance: d.attendance,
           allergies: Array.isArray(d.allergies) ? d.allergies.map(Number) : [],
         } as Student;
@@ -451,25 +456,29 @@ export async function saveStudentToCloud(uid: string, student: Student): Promise
     .filter((n) => n >= 1 && n <= 19)
     .slice(0, 19);
 
+  const mutable: Record<string, unknown> = {
+    name: clamp(student.name, 40) || `학생${student.number}`,
+    attendance: student.attendance,
+    allergies: safeAllergies,
+    updatedAt: serverTimestamp(),
+  };
+  if (student.gender === '남' || student.gender === '여') mutable.gender = student.gender;
+  if (student.birthDate) mutable.birthDate = clamp(student.birthDate, 20);
+  if (student.studentPhone) mutable.studentPhone = clamp(student.studentPhone, 30);
+  if (student.parentPhone) mutable.parentPhone = clamp(student.parentPhone, 30);
+  if (student.memo) mutable.memo = clamp(student.memo, 120);
+
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
       await setDoc(ref, {
+        ...mutable,
         ownerId: uid,
         number: Math.max(1, Math.min(99, Math.floor(student.number))),
-        name: clamp(student.name, 40) || `학생${student.number}`,
-        attendance: student.attendance,
-        allergies: safeAllergies,
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
     } else {
-      await updateDoc(ref, {
-        name: clamp(student.name, 40) || `학생${student.number}`,
-        attendance: student.attendance,
-        allergies: safeAllergies,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(ref, mutable);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);

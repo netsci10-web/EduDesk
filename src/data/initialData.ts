@@ -4,6 +4,7 @@ import type {
   CalendarEvent,
   ClockPreferences,
   DailyScheduleItem,
+  DashboardThemeId,
   DashboardVisibility,
   HomeroomWidgetId,
   MealInfo,
@@ -19,6 +20,122 @@ import type {
   WeeklyTimetable,
   WidgetSettings,
 } from '../types/widget';
+
+export interface DashboardThemeMeta {
+  id: DashboardThemeId;
+  category: 'day' | 'night';
+  name: string;
+  desc: string;
+  canvasHex: string;
+  surfaceHex: string;
+  accentHex: string;
+  textHex: string;
+}
+
+export const DASHBOARD_THEMES: DashboardThemeMeta[] = [
+  // 주간 테마 5종 (Daytime Themes)
+  {
+    id: 'day-classic',
+    category: 'day',
+    name: '클래식 블루',
+    desc: '화이트 캔버스와 선명한 에듀데스크 블루',
+    canvasHex: '#F5F7FA',
+    surfaceHex: '#FFFFFF',
+    accentHex: '#2563EB',
+    textHex: '#0F172A',
+  },
+  {
+    id: 'day-chalkboard',
+    category: 'day',
+    name: '교실 칠판 그린',
+    desc: '눈이 편안한 세이지 캔버스와 칠판 그린',
+    canvasHex: '#EEF5F1',
+    surfaceHex: '#FAFCFB',
+    accentHex: '#0F766E',
+    textHex: '#0D2922',
+  },
+  {
+    id: 'day-warm-paper',
+    category: 'day',
+    name: '따뜻한 원목 교탁',
+    desc: '크림 종이 질감과 따뜻한 앰버 브라운',
+    canvasHex: '#F9F4EB',
+    surfaceHex: '#FFFDF9',
+    accentHex: '#C2410C',
+    textHex: '#291D12',
+  },
+  {
+    id: 'day-sakura',
+    category: 'day',
+    name: '봄날의 교정',
+    desc: '화사한 파스텔 로즈와 소프트 코랄',
+    canvasHex: '#FCF2F5',
+    surfaceHex: '#FFFFFF',
+    accentHex: '#E11D48',
+    textHex: '#2A121B',
+  },
+  {
+    id: 'day-lavender',
+    category: 'day',
+    name: '라벤더 노트',
+    desc: '차분한 라벤더 미스트와 인디고 포인트',
+    canvasHex: '#F3F2FA',
+    surfaceHex: '#FDFCFF',
+    accentHex: '#4F46E5',
+    textHex: '#1A1635',
+  },
+  // 야간 테마 5종 (Nighttime Themes)
+  {
+    id: 'night-slate',
+    category: 'night',
+    name: '미드나잇 슬레이트',
+    desc: '기본 딥 슬레이트와 스카이 블루 포인트',
+    canvasHex: '#020617',
+    surfaceHex: '#0F172A',
+    accentHex: '#3B82F6',
+    textHex: '#F8FAFC',
+  },
+  {
+    id: 'night-obsidian',
+    category: 'night',
+    name: 'OLED 옵시디언',
+    desc: '완전한 칠흑 블랙과 고대비 아쿠아 시안',
+    canvasHex: '#000000',
+    surfaceHex: '#0A0E14',
+    accentHex: '#06B6D4',
+    textHex: '#F1F5F9',
+  },
+  {
+    id: 'night-forest',
+    category: 'night',
+    name: '야간 칠판 포레스트',
+    desc: '짙은 다크 포레스트와 에메랄드 민트',
+    canvasHex: '#04140F',
+    surfaceHex: '#09221A',
+    accentHex: '#10B981',
+    textHex: '#ECFDF5',
+  },
+  {
+    id: 'night-aurora',
+    category: 'night',
+    name: '오로라 인디고',
+    desc: '깊은 밤하늘 네이비와 바이올렛 오로라',
+    canvasHex: '#09081A',
+    surfaceHex: '#13112E',
+    accentHex: '#8B5CF6',
+    textHex: '#F5F3FF',
+  },
+  {
+    id: 'night-espresso',
+    category: 'night',
+    name: '에스프레소 앰버',
+    desc: '눈부심을 줄인 다크 브라운과 웜 앰버',
+    canvasHex: '#120D0A',
+    surfaceHex: '#1D1510',
+    accentHex: '#F59E0B',
+    textHex: '#FEF3C7',
+  },
+];
 
 export const ALLERGEN_MAP: Record<number, string> = {
   1: '난류',
@@ -196,9 +313,13 @@ export const DEFAULT_SETTINGS: WidgetSettings = {
   opacity: 0.96,
   vibrancyBlur: true,
   themeMode: 'light',
+  themeId: 'day-classic',
+  dayThemeId: 'day-classic',
+  nightThemeId: 'night-slate',
   shortcut: 'Alt + Space',
   privacyBlurDefault: true,
   privacyBlur: true,
+  studentMenuLockEnabled: false,
   regionId: 'changwon',
   simulatedPeriod: 2,
   neisSynced: false,

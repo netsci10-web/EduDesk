@@ -2,6 +2,17 @@ export type DashboardRole = 'homeroom' | 'admin';
 export type DockSide = 'left' | 'right';
 export type TabDisplayMode = 'always' | 'hover';
 export type ThemeMode = 'system' | 'light' | 'dark';
+export type DashboardThemeId =
+  | 'day-classic'
+  | 'day-chalkboard'
+  | 'day-warm-paper'
+  | 'day-sakura'
+  | 'day-lavender'
+  | 'night-slate'
+  | 'night-obsidian'
+  | 'night-forest'
+  | 'night-aurora'
+  | 'night-espresso';
 export type MiniToolType = 'timer' | 'picker' | 'seating' | 'traffic_vote' | 'notice' | null;
 
 export interface TimetablePeriod {
@@ -49,6 +60,11 @@ export interface Student {
   name: string;
   attendance: AttendanceStatus;
   allergies: number[];
+  gender?: '남' | '여' | '';
+  birthDate?: string;
+  studentPhone?: string;
+  parentPhone?: string;
+  memo?: string;
 }
 
 export interface CalendarEvent {
@@ -286,6 +302,7 @@ export type BuiltInNavTabId =
   | 'dashboard'
   | 'calendar'
   | 'attendance'
+  | 'students'
   | 'tasks'
   | 'timetable'
   | 'neis'
@@ -300,6 +317,16 @@ export interface TabWidgetConfig {
   homeroom: Record<string, HomeroomWidgetId[]>;
   admin: Record<string, AdminWidgetId[]>;
   customTabs: CustomNavTab[];
+}
+
+export interface PerTabLayoutEntry<T extends string> {
+  colCount: 1 | 2 | 3 | 4;
+  columns: T[][];
+}
+
+export interface PerTabLayoutMap {
+  homeroom: Record<string, PerTabLayoutEntry<HomeroomWidgetId>>;
+  admin: Record<string, PerTabLayoutEntry<AdminWidgetId>>;
 }
 
 export interface WidgetSettings {
@@ -318,9 +345,13 @@ export interface WidgetSettings {
   opacity: number; // 0.45 to 1.0
   vibrancyBlur: boolean;
   themeMode: ThemeMode;
+  themeId?: DashboardThemeId;
+  dayThemeId?: DashboardThemeId;
+  nightThemeId?: DashboardThemeId;
   shortcut: string;
   privacyBlurDefault: boolean;
   privacyBlur: boolean; // 학생 화면 보호 모드
+  studentMenuLockEnabled?: boolean; // 학생 관리 메뉴 암호 잠금 사용 여부
   regionId: string;
   simulatedPeriod: number; // 1-6
   neisSynced: boolean;
@@ -329,4 +360,5 @@ export interface WidgetSettings {
   windowWidth?: number;
   windowHeightRatio?: number;
   tabWidgetConfig?: TabWidgetConfig;
+  tabLayouts?: PerTabLayoutMap;
 }

@@ -32,11 +32,16 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DASHBOARD_THEMES,
   DEFAULT_DASHBOARD_VISIBILITY,
   EDUCATION_OFFICES,
   GYEONGNAM_REGION_GROUPS,
   SPECIALIST_SUBJECTS,
 } from '../data/initialData';
+import {
+  getStudentMenuPasscodeStatus,
+  setStudentMenuPasscode,
+} from '../services/adminAuth';
 import {
   fetchNeisClassStructure,
   fetchNeisTodayMeal,
@@ -48,6 +53,7 @@ import {
 } from '../services/environmentApi';
 import type {
   CalendarEvent,
+  DashboardThemeId,
   DashboardVisibility,
   MealInfo,
   NeisConfig,
@@ -90,9 +96,10 @@ interface WidgetSettingsPanelProps {
   onSwitchToHomeroom: () => void;
   onOpenAdminPasswordChange: () => void;
   onOpenWidgetManager: () => void;
+  onLockStudentMenu?: () => void;
 }
 
-type SectionKey = 'cloud' | 'school' | 'profile' | 'visibility' | 'privacy' | 'window';
+type SectionKey = 'cloud' | 'school' | 'profile' | 'visibility' | 'theme' | 'privacy' | 'window';
 
 const HOMEROOM_WIDGET_ITEMS: Array<{ key: keyof DashboardVisibility; label: string; desc: string }> = [
   { key: 'statusBar', label: '상단 날짜 · 교시 · 날씨 바', desc: '현재 교시 카운트다운 및 기온·미세먼지' },
@@ -148,6 +155,7 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
   onSwitchToHomeroom,
   onOpenAdminPasswordChange,
   onOpenWidgetManager,
+  onLockStudentMenu,
 }) => {
   const visibleWidgets: DashboardVisibility = useMemo(
     () => ({ ...DEFAULT_DASHBOARD_VISIBILITY, ...settings.visibleWidgets }),
@@ -160,9 +168,41 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
     school: !settings.neisSynced,
     profile: true,
     visibility: true,
-    privacy: false,
+    theme: true,
+    privacy: true,
     window: false,
   });
+
+  // Student Management Menu passcode setup/change state
+  const [studentPassInitialized, setStudentPassInitialized] = useState(
+    () => getStudentMenuPasscodeStatus().initialized
+  );
+  const [showStudentPassForm, setShowStudentPassForm] = useState(false);
+  const [studentPassCurrent, setStudentPassCurrent] = useState('');
+  const [studentPassNew, setStudentPassNew] = useState('');
+  const [studentPassMsg, setStudentPassMsg] = useState<string | null>(null);
+  const [studentPassError, setStudentPassError] = useState<string | null>(null);
+
+  const handleSaveStudentPasscode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStudentPassError(null);
+    setStudentPassMsg(null);
+    const res = await setStudentMenuPasscode(
+      studentPassNew.trim(),
+      studentPassInitialized ? studentPassCurrent.trim() : undefined
+    );
+    if (!res.ok) {
+      setStudentPassError(res.error || '암호 저장에 실패했습니다.');
+      return;
+    }
+    setStudentPassInitialized(true);
+    setStudentPassCurrent('');
+    setStudentPassNew('');
+    setShowStudentPassForm(false);
+    onUpdateSettings({ studentMenuLockEnabled: true });
+    onLockStudentMenu?.();
+    setStudentPassMsg('학생 관리 메뉴 암호가 저장되고 잠금이 활성화되었습니다.');
+  };
 
   // Always enforce collapsed school section while NEIS is synced
   useEffect(() => {
@@ -439,6 +479,7 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
                   school: !settings.neisSynced,
                   profile: true,
                   visibility: true,
+                  theme: true,
                   privacy: true,
                   window: true,
                 })
@@ -455,6 +496,7 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
                   school: false,
                   profile: false,
                   visibility: false,
+                  theme: false,
                   privacy: false,
                   window: false,
                 })
@@ -1231,7 +1273,226 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
             )}
           </section>
 
-          {/* 4. 학생 화면 보호 기본 설정 */}
+          {/* 4. 대시보드 테마 설정 (주간 5종 · 야간 5종) */}
+          <section>
+            <button
+              type="button"
+              onClick={() => toggleSection('theme')}
+              className="w-full px-5 py-3.5 flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                {expandedSections.theme ? (
+                  <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                )}
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  대시보드 테마 설정 (주간 5종 · 야간 5종)
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 shrink-0">
+                {DASHBOARD_THEMES.find((t) => t.id === (settings.themeId ?? 'day-classic'))?.name ??
+                  '클래식 블루'}
+              </span>
+            </button>
+
+            {expandedSections.theme && (
+              <div className="px-5 pb-5 pt-1 space-y-3.5">
+                {/* 모드 선택 (주간 / 야간 / 시스템 자동) */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'light', label: '주간 (라이트)', icon: Sun },
+                      { id: 'dark', label: '야간 (다크)', icon: Moon },
+                      { id: 'system', label: '시스템 자동', icon: Monitor },
+                    ] as const
+                  ).map((m) => {
+                    const Icon = m.icon;
+                    const isSelected = settings.themeMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          if (m.id === 'light') {
+                            const nextDay = settings.dayThemeId ?? 'day-classic';
+                            onUpdateSettings({
+                              themeMode: 'light',
+                              themeId: nextDay,
+                              dayThemeId: nextDay,
+                            });
+                          } else if (m.id === 'dark') {
+                            const nextNight = settings.nightThemeId ?? 'night-slate';
+                            onUpdateSettings({
+                              themeMode: 'dark',
+                              themeId: nextNight,
+                              nightThemeId: nextNight,
+                            });
+                          } else {
+                            onUpdateSettings({ themeMode: 'system' });
+                          }
+                        }}
+                        className={`inline-flex items-center justify-center gap-1 py-1.5 rounded-lg border font-semibold transition-colors ${
+                          isSelected
+                            ? 'border-blue-600 bg-blue-600 text-white'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* 주간 테마 5가지 */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-1">
+                      <Sun className="w-3.5 h-3.5 text-amber-500" />
+                      주간 테마 (5가지)
+                    </span>
+                    <span className="text-[10px] text-slate-400">클릭 시 즉시 적용</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {DASHBOARD_THEMES.filter((t) => t.category === 'day').map((t) => {
+                      const activeDayId = settings.dayThemeId ?? 'day-classic';
+                      const isActive =
+                        (settings.themeMode === 'light' &&
+                          (settings.themeId ?? 'day-classic') === t.id) ||
+                        (settings.themeMode === 'system' && activeDayId === t.id);
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({
+                              themeMode: settings.themeMode === 'system' ? 'system' : 'light',
+                              themeId: t.id as DashboardThemeId,
+                              dayThemeId: t.id as DashboardThemeId,
+                            })
+                          }
+                          className={`w-full flex items-center justify-between gap-2.5 p-2 rounded-xl border text-left transition-all ${
+                            isActive
+                              ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 ring-1 ring-blue-600/30'
+                              : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-950/50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="flex items-center -space-x-1.5 shrink-0">
+                              <span
+                                style={{ backgroundColor: t.canvasHex }}
+                                className="w-5 h-5 rounded-full border border-slate-300 dark:border-slate-600 shadow-2xs"
+                                title="배경색"
+                              />
+                              <span
+                                style={{ backgroundColor: t.surfaceHex }}
+                                className="w-5 h-5 rounded-full border border-slate-300 dark:border-slate-600 shadow-2xs"
+                                title="카드 색상"
+                              />
+                              <span
+                                style={{ backgroundColor: t.accentHex }}
+                                className="w-5 h-5 rounded-full border border-white/60 shadow-2xs"
+                                title="강조색"
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                                {t.name}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {t.desc}
+                              </div>
+                            </div>
+                          </div>
+                          {isActive && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-semibold shrink-0">
+                              <Check className="w-3 h-3" />
+                              적용됨
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 야간 테마 5가지 */}
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-1">
+                      <Moon className="w-3.5 h-3.5 text-indigo-400" />
+                      야간 테마 (5가지)
+                    </span>
+                    <span className="text-[10px] text-slate-400">클릭 시 즉시 적용</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {DASHBOARD_THEMES.filter((t) => t.category === 'night').map((t) => {
+                      const activeNightId = settings.nightThemeId ?? 'night-slate';
+                      const isActive =
+                        (settings.themeMode === 'dark' &&
+                          (settings.themeId ?? 'night-slate') === t.id) ||
+                        (settings.themeMode === 'system' && activeNightId === t.id);
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({
+                              themeMode: settings.themeMode === 'system' ? 'system' : 'dark',
+                              themeId: t.id as DashboardThemeId,
+                              nightThemeId: t.id as DashboardThemeId,
+                            })
+                          }
+                          className={`w-full flex items-center justify-between gap-2.5 p-2 rounded-xl border text-left transition-all ${
+                            isActive
+                              ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 ring-1 ring-blue-600/30'
+                              : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-950/50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="flex items-center -space-x-1.5 shrink-0">
+                              <span
+                                style={{ backgroundColor: t.canvasHex }}
+                                className="w-5 h-5 rounded-full border border-slate-500 shadow-2xs"
+                                title="배경색"
+                              />
+                              <span
+                                style={{ backgroundColor: t.surfaceHex }}
+                                className="w-5 h-5 rounded-full border border-slate-500 shadow-2xs"
+                                title="카드 색상"
+                              />
+                              <span
+                                style={{ backgroundColor: t.accentHex }}
+                                className="w-5 h-5 rounded-full border border-white/60 shadow-2xs"
+                                title="강조색"
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                                {t.name}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {t.desc}
+                              </div>
+                            </div>
+                          </div>
+                          {isActive && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-semibold shrink-0">
+                              <Check className="w-3 h-3" />
+                              적용됨
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 5. 학생 관리 메뉴 암호 잠금 · 학생 화면 보호 설정 */}
           <section>
             <button
               type="button"
@@ -1245,48 +1506,150 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
                   <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
                 )}
                 <span className="font-semibold text-slate-900 dark:text-slate-100">
-                  학생 화면 보호 기본 설정
+                  학생 관리 메뉴 암호 잠금 · 화면 보호 설정
                 </span>
               </div>
-              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 shrink-0">
-                {settings.privacyBlurDefault ? '기본 켜짐' : '기본 꺼짐'}
+              <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400 shrink-0">
+                {settings.studentMenuLockEnabled ? '메뉴 암호 켜짐' : '메뉴 암호 꺼짐'}
               </span>
             </button>
 
             {expandedSections.privacy && (
-              <div className="px-5 pb-4 pt-1 flex items-center justify-between gap-3">
-                <div>
-                  <div className="font-medium text-slate-800 dark:text-slate-200">
-                    화면 보호 켜짐 (기본값)
+              <div className="px-5 pb-4 pt-1 space-y-3.5">
+                {/* 학생 관리 메뉴 암호 잠금 */}
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/90 dark:border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">
+                        왼쪽 탭 &apos;학생 관리&apos; 메뉴 암호 잠금
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        학생 명렬표(명령표)·연락처·특이사항 메뉴 진입 시 암호 입력을 요구합니다.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !settings.studentMenuLockEnabled;
+                        onUpdateSettings({ studentMenuLockEnabled: next });
+                        if (next) {
+                          onLockStudentMenu?.();
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-semibold border shrink-0 transition-colors ${
+                        settings.studentMenuLockEnabled
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {settings.studentMenuLockEnabled ? (
+                        <Lock className="w-3.5 h-3.5" />
+                      ) : (
+                        <Unlock className="w-3.5 h-3.5" />
+                      )}
+                      {settings.studentMenuLockEnabled ? '암호 잠금 켜짐' : '암호 잠금 꺼짐'}
+                    </button>
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    실행 시 학생 출결·메모 자동 블러
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {studentPassInitialized
+                        ? '사용자 지정 학생 관리 암호 설정됨'
+                        : '미설정 시 초기 암호: 1234'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowStudentPassForm((v) => !v);
+                        setStudentPassError(null);
+                        setStudentPassMsg(null);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold"
+                    >
+                      <KeyRound className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                      {studentPassInitialized ? '학생 관리 암호 변경' : '학생 관리 암호 설정'}
+                    </button>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !settings.privacyBlurDefault;
-                    onUpdateSettings({ privacyBlurDefault: next, privacyBlur: next });
-                  }}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium border shrink-0 ${
-                    settings.privacyBlurDefault
-                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  {settings.privacyBlurDefault ? (
-                    <Lock className="w-3 h-3" />
-                  ) : (
-                    <Unlock className="w-3 h-3" />
+
+                  {showStudentPassForm && (
+                    <form
+                      onSubmit={handleSaveStudentPasscode}
+                      className="pt-2 space-y-2 border-t border-slate-200/80 dark:border-slate-800"
+                    >
+                      {studentPassInitialized && (
+                        <input
+                          type="password"
+                          value={studentPassCurrent}
+                          onChange={(e) => setStudentPassCurrent(e.target.value)}
+                          placeholder="현재 학생 관리 암호 입력"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                        />
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="password"
+                          value={studentPassNew}
+                          onChange={(e) => setStudentPassNew(e.target.value)}
+                          placeholder="새 학생 관리 암호 입력 (4자 이상)"
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shrink-0"
+                        >
+                          암호 저장
+                        </button>
+                      </div>
+                      {studentPassError && (
+                        <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                          {studentPassError}
+                        </p>
+                      )}
+                    </form>
                   )}
-                  {settings.privacyBlurDefault ? '기본 켜짐' : '기본 꺼짐'}
-                </button>
+
+                  {studentPassMsg && (
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                      {studentPassMsg}
+                    </p>
+                  )}
+                </div>
+
+                {/* 학생 화면 보호 기본 설정 (블러) */}
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-medium text-slate-800 dark:text-slate-200">
+                      대시보드 위젯 화면 보호 켜짐 (기본값)
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      실행 시 대시보드 학생 출결·메모 위젯 자동 블러
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !settings.privacyBlurDefault;
+                      onUpdateSettings({ privacyBlurDefault: next, privacyBlur: next });
+                    }}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium border shrink-0 ${
+                      settings.privacyBlurDefault
+                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {settings.privacyBlurDefault ? (
+                      <Lock className="w-3 h-3" />
+                    ) : (
+                      <Unlock className="w-3 h-3" />
+                    )}
+                    {settings.privacyBlurDefault ? '기본 켜짐' : '기본 꺼짐'}
+                  </button>
+                </div>
               </div>
             )}
           </section>
 
-          {/* 5. Tauri 데스크톱 창 · 테마 설정 */}
+          {/* 6. 데스크톱 창 · 도킹 설정 */}
           <section>
             <button
               type="button"
@@ -1300,7 +1663,7 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
                   <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
                 )}
                 <span className="font-semibold text-slate-900 dark:text-slate-100">
-                  데스크톱 창 · 도킹 · 테마 설정
+                  데스크톱 창 · 도킹 설정
                 </span>
               </div>
               <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
@@ -1429,38 +1792,6 @@ export const WidgetSettingsPanel: React.FC<WidgetSettingsPanelProps> = ({
                       <Eye className="w-3.5 h-3.5 shrink-0" />
                       항상 탭 보이기
                     </button>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="font-medium text-slate-800 dark:text-slate-200 mb-1.5">
-                    다크 모드 · OS 시스템 연동
-                  </div>
-                  <div className="grid grid-cols-3 gap-1">
-                    {(
-                      [
-                        { id: 'light', label: '라이트', icon: Sun },
-                        { id: 'dark', label: '다크', icon: Moon },
-                        { id: 'system', label: '시스템', icon: Monitor },
-                      ] as const
-                    ).map((m) => {
-                      const Icon = m.icon;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => onUpdateSettings({ themeMode: m.id as ThemeMode })}
-                          className={`inline-flex items-center justify-center gap-1 py-1.5 rounded-lg border font-medium ${
-                            settings.themeMode === m.id
-                              ? 'border-teal-700 bg-teal-700 text-white'
-                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                          }`}
-                        >
-                          <Icon className="w-3 h-3" />
-                          {m.label}
-                        </button>
-                      );
-                    })}
                   </div>
                 </div>
 

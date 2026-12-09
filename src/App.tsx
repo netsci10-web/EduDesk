@@ -37,6 +37,7 @@ import { EduDeskSidebar, type EduDeskNavTab } from './components/EduDeskSidebar'
 import { HomeroomDashboard } from './components/HomeroomDashboard';
 import { NeisConnectModal } from './components/NeisConnectModal';
 import { NeisIntegrationHub } from './components/NeisIntegrationHub';
+import { StudentManagementHub } from './components/StudentManagementHub';
 import { TauriBlueprintModal } from './components/TauriBlueprintModal';
 import { WidgetSettingsPanel } from './components/WidgetSettingsPanel';
 import { WidgetTabManagerModal } from './components/WidgetTabManagerModal';
@@ -113,6 +114,7 @@ import type {
   MealInfo,
   MiniToolType,
   NeisConfig,
+  PerTabLayoutMap,
   PortalLink,
   SafetyCheckItem,
   SchoolBoardCategory,
@@ -246,8 +248,13 @@ function DashboardShell() {
     'gyosiltalk_admin_cols_v1',
     3
   );
+  const [tabLayouts, setTabLayouts] = usePersistentState<PerTabLayoutMap>(
+    'gyosiltalk_tab_layouts_v2',
+    { homeroom: {}, admin: {} }
+  );
   const [layoutEditMode, setLayoutEditMode] = useState(false);
   const [clockOnlyMode, setClockOnlyMode] = useState(false);
+  const [studentMenuUnlocked, setStudentMenuUnlocked] = useState(false);
 
   const toggleClockOnlyMode = useCallback(() => {
     setLayoutEditMode(false);
@@ -261,26 +268,6 @@ function DashboardShell() {
       return next;
     });
   }, []);
-
-  const handleChangeHomeroomColCount = useCallback(
-    (nextCount: DashboardColumnCount) => {
-      setHomeroomColCount(nextCount);
-      setHomeroomLayout((prev) =>
-        redistributeLayoutColumns(prev, DEFAULT_HOMEROOM_LAYOUT, nextCount, false)
-      );
-    },
-    [setHomeroomColCount, setHomeroomLayout]
-  );
-
-  const handleChangeAdminColCount = useCallback(
-    (nextCount: DashboardColumnCount) => {
-      setAdminColCount(nextCount);
-      setAdminLayout((prev) =>
-        redistributeLayoutColumns(prev, DEFAULT_ADMIN_LAYOUT, nextCount, true)
-      );
-    },
-    [setAdminColCount, setAdminLayout]
-  );
 
   // Widget docking, smooth horizontal slide, edge proximity auto-reveal, tray & modals
   const [widgetExpanded, setWidgetExpanded] = useState(true);
@@ -363,18 +350,30 @@ function DashboardShell() {
     return () => window.clearInterval(id);
   }, []);
 
-  // 2. Sync Light / Dark / System Theme onto <html class="dark">
+  // 2. Sync Light / Dark / System Theme AND 10 Dashboard Themes (5 Day + 5 Night) onto <html class="dark" data-theme="...">
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const applyTheme = () => {
       const isDark =
         settings.themeMode === 'dark' || (settings.themeMode === 'system' && media.matches);
       document.documentElement.classList.toggle('dark', isDark);
+
+      const resolvedThemeId = isDark
+        ? settings.nightThemeId ||
+          (settings.themeId && settings.themeId.startsWith('night-')
+            ? settings.themeId
+            : 'night-slate')
+        : settings.dayThemeId ||
+          (settings.themeId && settings.themeId.startsWith('day-')
+            ? settings.themeId
+            : 'day-classic');
+
+      document.documentElement.setAttribute('data-theme', resolvedThemeId);
     };
     applyTheme();
     media.addEventListener('change', applyTheme);
     return () => media.removeEventListener('change', applyTheme);
-  }, [settings.themeMode]);
+  }, [settings.themeMode, settings.themeId, settings.dayThemeId, settings.nightThemeId]);
 
   // 2b. Native Electron desktop shell: transparent frame, real monitor-edge docking & opacity
   const isElectron = typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
@@ -1101,6 +1100,37 @@ function DashboardShell() {
     }
   };
 
+  const handleUpdateStudent = (studentNumber: number, patch: Partial<Student>) => {
+    let updatedItem: Student | null = null;
+    setStudents((prev) => {
+      const next = prev.map((s) => {
+        if (s.number !== studentNumber) return s;
+        updatedItem = { ...s, ...patch };
+        return updatedItem;
+      });
+      return next.sort((a, b) => a.number - b.number);
+    });
+    if (cloudUser && profileReady) {
+      if (patch.number !== undefined && patch.number !== studentNumber) {
+        void deleteStudentFromCloud(cloudUser.uid, studentNumber).catch(() => {});
+      }
+      if (updatedItem) {
+        void saveStudentToCloud(cloudUser.uid, updatedItem).catch(() => {});
+      }
+    }
+  };
+
+  const handleSaveStudentRoster = (nextRoster: Student[]) => {
+    const sorted = [...nextRoster].sort((a, b) => a.number - b.number);
+    setStudents(sorted);
+    if (cloudUser && profileReady) {
+      sorted.slice(0, 50).forEach((st) => {
+        void saveStudentToCloud(cloudUser.uid, st).catch(() => {});
+      });
+    }
+    setShortcutToast(`학생 명렬표(${sorted.length}명)가 저장되었습니다.`);
+  };
+
   const handleAddStudentNote = (note: Omit<StudentNote, 'id' | 'resolved'>) => {
     const created: StudentNote = { ...note, id: `note-${Date.now()}`, resolved: false };
     setStudentNotes((prev) => [created, ...prev]);
@@ -1480,7 +1510,16 @@ function DashboardShell() {
   }, [settings.tabWidgetConfig]);
 
   useEffect(() => {
-    const builtIn = new Set(['dashboard', 'calendar', 'attendance', 'tasks', 'timetable', 'neis', 'meals']);
+    const builtIn = new Set([
+      'dashboard',
+      'calendar',
+      'attendance',
+      'tasks',
+      'timetable',
+      'students',
+      'neis',
+      'meals',
+    ]);
     if (!builtIn.has(activeNavTab) && !tabWidgetConfig.customTabs.some((t) => t.id === activeNavTab)) {
       setActiveNavTab('dashboard');
     }
@@ -1517,6 +1556,8 @@ function DashboardShell() {
         return '공문·업무 마감';
       case 'timetable':
         return '학급 시간표';
+      case 'students':
+        return '학생 관리 (학생명렬표·명령표)';
       case 'neis':
         return '나이스·에듀파인 연동';
       case 'meals':
@@ -1527,7 +1568,7 @@ function DashboardShell() {
   }, [activeNavTab, tabWidgetConfig.customTabs]);
 
   const focusHomeroomWidgets = useMemo<HomeroomWidgetId[] | undefined>(() => {
-    if (activeNavTab === 'neis') return undefined;
+    if (activeNavTab === 'neis' || activeNavTab === 'students') return undefined;
     if (activeNavTab === 'dashboard') {
       const configured =
         tabWidgetConfig.homeroom.dashboard ?? DEFAULT_HOMEROOM_TAB_WIDGETS.dashboard;
@@ -1537,7 +1578,7 @@ function DashboardShell() {
   }, [activeNavTab, tabWidgetConfig.homeroom, visibleWidgets]);
 
   const focusAdminWidgets = useMemo<AdminWidgetId[] | undefined>(() => {
-    if (activeNavTab === 'neis') return undefined;
+    if (activeNavTab === 'neis' || activeNavTab === 'students') return undefined;
     if (activeNavTab === 'dashboard') {
       const configured =
         tabWidgetConfig.admin.dashboard ?? DEFAULT_ADMIN_TAB_WIDGETS.dashboard;
@@ -1546,8 +1587,217 @@ function DashboardShell() {
     return tabWidgetConfig.admin[activeNavTab] ?? DEFAULT_ADMIN_TAB_WIDGETS[activeNavTab] ?? [];
   }, [activeNavTab, tabWidgetConfig.admin, visibleWidgets]);
 
+  // Active tab's column count & 2D column layout (Homeroom)
+  const activeHomeroomTabColCount = useMemo<DashboardColumnCount>(() => {
+    const saved = tabLayouts.homeroom?.[activeNavTab]?.colCount;
+    if (saved === 1 || saved === 2 || saved === 3 || saved === 4) return saved;
+    return activeNavTab === 'dashboard' ? homeroomColCount : 2;
+  }, [activeNavTab, homeroomColCount, tabLayouts.homeroom]);
+
+  const defaultHomeroomColsForActiveTab = useMemo<HomeroomWidgetId[][]>(() => {
+    const colCount = activeHomeroomTabColCount;
+    if (activeNavTab === 'dashboard') {
+      return redistributeLayoutColumns(DEFAULT_HOMEROOM_LAYOUT, DEFAULT_HOMEROOM_LAYOUT, colCount, false);
+    }
+    const list = focusHomeroomWidgets ?? DEFAULT_HOMEROOM_TAB_WIDGETS[activeNavTab] ?? [];
+    const cols: HomeroomWidgetId[][] = Array.from({ length: colCount }, () => []);
+    list.forEach((id, idx) => {
+      cols[idx % colCount].push(id);
+    });
+    return cols;
+  }, [activeHomeroomTabColCount, activeNavTab, focusHomeroomWidgets]);
+
+  const activeHomeroomTabLayout = useMemo<HomeroomWidgetId[][]>(() => {
+    const colCount = activeHomeroomTabColCount;
+    const savedCols =
+      tabLayouts.homeroom?.[activeNavTab]?.columns ??
+      (activeNavTab === 'dashboard' ? homeroomLayout : undefined);
+    const allowedSet = new Set<HomeroomWidgetId>(
+      focusHomeroomWidgets ?? DEFAULT_HOMEROOM_LAYOUT.flat()
+    );
+    const result: HomeroomWidgetId[][] = Array.from({ length: colCount }, () => []);
+    const placed = new Set<HomeroomWidgetId>();
+
+    if (Array.isArray(savedCols) && savedCols.length > 0) {
+      for (let i = 0; i < savedCols.length; i++) {
+        const targetCol = Math.min(i, colCount - 1);
+        for (const rawId of savedCols[i] ?? []) {
+          const id = rawId as HomeroomWidgetId;
+          if (allowedSet.has(id) && !placed.has(id)) {
+            placed.add(id);
+            result[targetCol].push(id);
+          }
+        }
+      }
+      for (const id of allowedSet) {
+        if (!placed.has(id)) {
+          placed.add(id);
+          let shortest = 0;
+          for (let c = 1; c < colCount; c++) {
+            if (result[c].length < result[shortest].length) shortest = c;
+          }
+          result[shortest].push(id);
+        }
+      }
+      return result;
+    }
+
+    return defaultHomeroomColsForActiveTab;
+  }, [
+    activeHomeroomTabColCount,
+    activeNavTab,
+    defaultHomeroomColsForActiveTab,
+    focusHomeroomWidgets,
+    homeroomLayout,
+    tabLayouts.homeroom,
+  ]);
+
+  // Active tab's column count & 2D column layout (Admin: index 0 = 상단 전체 열, index 1..colCount = 하단 열)
+  const activeAdminTabColCount = useMemo<DashboardColumnCount>(() => {
+    const saved = tabLayouts.admin?.[activeNavTab]?.colCount;
+    if (saved === 1 || saved === 2 || saved === 3 || saved === 4) return saved;
+    return activeNavTab === 'dashboard' ? adminColCount : 2;
+  }, [activeNavTab, adminColCount, tabLayouts.admin]);
+
+  const defaultAdminColsForActiveTab = useMemo<AdminWidgetId[][]>(() => {
+    const colCount = activeAdminTabColCount;
+    if (activeNavTab === 'dashboard') {
+      return redistributeLayoutColumns(DEFAULT_ADMIN_LAYOUT, DEFAULT_ADMIN_LAYOUT, colCount, true);
+    }
+    const list = focusAdminWidgets ?? DEFAULT_ADMIN_TAB_WIDGETS[activeNavTab] ?? [];
+    const top = list.filter((id) => id === 'adminKpi');
+    const rest = list.filter((id) => id !== 'adminKpi');
+    const bottom: AdminWidgetId[][] = Array.from({ length: colCount }, () => []);
+    rest.forEach((id, idx) => {
+      bottom[idx % colCount].push(id);
+    });
+    return [top, ...bottom];
+  }, [activeAdminTabColCount, activeNavTab, focusAdminWidgets]);
+
+  const activeAdminTabLayout = useMemo<AdminWidgetId[][]>(() => {
+    const colCount = activeAdminTabColCount;
+    const laneCount = colCount + 1;
+    const savedCols =
+      tabLayouts.admin?.[activeNavTab]?.columns ??
+      (activeNavTab === 'dashboard' ? adminLayout : undefined);
+    const allowedSet = new Set<AdminWidgetId>(
+      focusAdminWidgets ?? DEFAULT_ADMIN_LAYOUT.flat()
+    );
+    const result: AdminWidgetId[][] = Array.from({ length: laneCount }, () => []);
+    const placed = new Set<AdminWidgetId>();
+
+    if (Array.isArray(savedCols) && savedCols.length > 0) {
+      for (let i = 0; i < savedCols.length; i++) {
+        const targetLane = Math.min(i, laneCount - 1);
+        for (const rawId of savedCols[i] ?? []) {
+          const id = rawId as AdminWidgetId;
+          if (allowedSet.has(id) && !placed.has(id)) {
+            placed.add(id);
+            result[targetLane].push(id);
+          }
+        }
+      }
+      for (const id of allowedSet) {
+        if (!placed.has(id)) {
+          placed.add(id);
+          let shortest = 1;
+          for (let c = 2; c < laneCount; c++) {
+            if (result[c].length < result[shortest].length) shortest = c;
+          }
+          result[shortest].push(id);
+        }
+      }
+      return result;
+    }
+
+    return defaultAdminColsForActiveTab;
+  }, [
+    activeAdminTabColCount,
+    activeNavTab,
+    adminLayout,
+    defaultAdminColsForActiveTab,
+    focusAdminWidgets,
+    tabLayouts.admin,
+  ]);
+
+  const handleChangeHomeroomColCount = useCallback(
+    (nextCount: DashboardColumnCount) => {
+      const redistributed = redistributeLayoutColumns(
+        activeHomeroomTabLayout,
+        defaultHomeroomColsForActiveTab,
+        nextCount,
+        false
+      );
+      setTabLayouts((prev) => ({
+        ...prev,
+        homeroom: {
+          ...prev.homeroom,
+          [activeNavTab]: {
+            colCount: nextCount,
+            columns: redistributed,
+          },
+        },
+      }));
+      if (activeNavTab === 'dashboard') {
+        setHomeroomColCount(nextCount);
+        setHomeroomLayout(redistributed);
+      }
+    },
+    [
+      activeHomeroomTabLayout,
+      activeNavTab,
+      defaultHomeroomColsForActiveTab,
+      setHomeroomColCount,
+      setHomeroomLayout,
+      setTabLayouts,
+    ]
+  );
+
+  const handleChangeAdminColCount = useCallback(
+    (nextCount: DashboardColumnCount) => {
+      const redistributed = redistributeLayoutColumns(
+        activeAdminTabLayout,
+        defaultAdminColsForActiveTab,
+        nextCount,
+        true
+      );
+      setTabLayouts((prev) => ({
+        ...prev,
+        admin: {
+          ...prev.admin,
+          [activeNavTab]: {
+            colCount: nextCount,
+            columns: redistributed,
+          },
+        },
+      }));
+      if (activeNavTab === 'dashboard') {
+        setAdminColCount(nextCount);
+        setAdminLayout(redistributed);
+      }
+    },
+    [
+      activeAdminTabLayout,
+      activeNavTab,
+      defaultAdminColsForActiveTab,
+      setAdminColCount,
+      setAdminLayout,
+      setTabLayouts,
+    ]
+  );
+
   const handleChangeHomeroomTabLayoutColumns = useCallback(
     (nextCols: HomeroomWidgetId[][]) => {
+      setTabLayouts((prev) => ({
+        ...prev,
+        homeroom: {
+          ...prev.homeroom,
+          [activeNavTab]: {
+            colCount: activeHomeroomTabColCount,
+            columns: nextCols,
+          },
+        },
+      }));
       const maxLen = Math.max(0, ...nextCols.map((c) => c.length));
       const interleaved: HomeroomWidgetId[] = [];
       for (let r = 0; r < maxLen; r++) {
@@ -1571,11 +1821,39 @@ function DashboardShell() {
         setHomeroomLayout(nextCols);
       }
     },
-    [activeNavTab, setHomeroomLayout, tabWidgetConfig, updateSettings]
+    [
+      activeHomeroomTabColCount,
+      activeNavTab,
+      setHomeroomLayout,
+      setTabLayouts,
+      tabWidgetConfig,
+      updateSettings,
+    ]
   );
 
   const handleResetHomeroomTabLayout = useCallback(() => {
     const defList = DEFAULT_HOMEROOM_TAB_WIDGETS[activeNavTab] ?? [];
+    const defColCount: DashboardColumnCount = activeNavTab === 'dashboard' ? 3 : 2;
+    const defCols: HomeroomWidgetId[][] =
+      activeNavTab === 'dashboard'
+        ? DEFAULT_HOMEROOM_LAYOUT
+        : (() => {
+            const cols: HomeroomWidgetId[][] = Array.from({ length: defColCount }, () => []);
+            defList.forEach((id, idx) => {
+              cols[idx % defColCount].push(id);
+            });
+            return cols;
+          })();
+    setTabLayouts((prev) => ({
+      ...prev,
+      homeroom: {
+        ...prev.homeroom,
+        [activeNavTab]: {
+          colCount: defColCount,
+          columns: defCols,
+        },
+      },
+    }));
     updateSettings({
       tabWidgetConfig: {
         ...tabWidgetConfig,
@@ -1590,10 +1868,28 @@ function DashboardShell() {
       setHomeroomLayout(DEFAULT_HOMEROOM_LAYOUT);
     }
     setShortcutToast(`[${currentTabTitle}] 기본 위젯 배치로 복원되었습니다.`);
-  }, [activeNavTab, currentTabTitle, setHomeroomColCount, setHomeroomLayout, tabWidgetConfig, updateSettings]);
+  }, [
+    activeNavTab,
+    currentTabTitle,
+    setHomeroomColCount,
+    setHomeroomLayout,
+    setTabLayouts,
+    tabWidgetConfig,
+    updateSettings,
+  ]);
 
   const handleChangeAdminTabLayoutColumns = useCallback(
     (nextCols: AdminWidgetId[][]) => {
+      setTabLayouts((prev) => ({
+        ...prev,
+        admin: {
+          ...prev.admin,
+          [activeNavTab]: {
+            colCount: activeAdminTabColCount,
+            columns: nextCols,
+          },
+        },
+      }));
       const topRow = nextCols[0] ?? [];
       const bottomCols = nextCols.slice(1);
       const maxLen = Math.max(0, ...bottomCols.map((c) => c.length));
@@ -1619,11 +1915,41 @@ function DashboardShell() {
         setAdminLayout(nextCols);
       }
     },
-    [activeNavTab, setAdminLayout, tabWidgetConfig, updateSettings]
+    [
+      activeAdminTabColCount,
+      activeNavTab,
+      setAdminLayout,
+      setTabLayouts,
+      tabWidgetConfig,
+      updateSettings,
+    ]
   );
 
   const handleResetAdminTabLayout = useCallback(() => {
     const defList = DEFAULT_ADMIN_TAB_WIDGETS[activeNavTab] ?? [];
+    const defColCount: DashboardColumnCount = activeNavTab === 'dashboard' ? 3 : 2;
+    const defCols: AdminWidgetId[][] =
+      activeNavTab === 'dashboard'
+        ? DEFAULT_ADMIN_LAYOUT
+        : (() => {
+            const top = defList.filter((id) => id === 'adminKpi');
+            const rest = defList.filter((id) => id !== 'adminKpi');
+            const bottom: AdminWidgetId[][] = Array.from({ length: defColCount }, () => []);
+            rest.forEach((id, idx) => {
+              bottom[idx % defColCount].push(id);
+            });
+            return [top, ...bottom];
+          })();
+    setTabLayouts((prev) => ({
+      ...prev,
+      admin: {
+        ...prev.admin,
+        [activeNavTab]: {
+          colCount: defColCount,
+          columns: defCols,
+        },
+      },
+    }));
     updateSettings({
       tabWidgetConfig: {
         ...tabWidgetConfig,
@@ -1638,7 +1964,15 @@ function DashboardShell() {
       setAdminLayout(DEFAULT_ADMIN_LAYOUT);
     }
     setShortcutToast(`[${currentTabTitle}] 기본 위젯 배치로 복원되었습니다.`);
-  }, [activeNavTab, currentTabTitle, setAdminColCount, setAdminLayout, tabWidgetConfig, updateSettings]);
+  }, [
+    activeNavTab,
+    currentTabTitle,
+    setAdminColCount,
+    setAdminLayout,
+    setTabLayouts,
+    tabWidgetConfig,
+    updateSettings,
+  ]);
 
   // When running as real Windows Electron app and collapsed: render ONLY the 40x168 monitor-edge tab anchored to dockSide
   if (isElectron && !widgetExpanded) {
@@ -1819,8 +2153,8 @@ function DashboardShell() {
               : 'rounded-2xl'
           } ${
             settings.vibrancyBlur
-              ? 'bg-[#F5F7FA]/95 dark:bg-slate-950/92 backdrop-blur-xl'
-              : 'bg-[#F5F7FA] dark:bg-slate-950'
+              ? 'bg-[var(--edudesk-canvas)]/95 dark:bg-slate-950/92 backdrop-blur-xl'
+              : 'bg-[var(--edudesk-canvas)] dark:bg-slate-950'
           }`}
         >
           {!clockOnlyMode && (
@@ -2410,6 +2744,8 @@ function DashboardShell() {
                 onOpenSettings={() => setShowWindowControls(true)}
                 settingsOpen={showWindowControls}
                 role={settings.role}
+                studentMenuLockEnabled={Boolean(settings.studentMenuLockEnabled)}
+                studentMenuUnlocked={studentMenuUnlocked}
                 privacyBlur={settings.privacyBlur}
                 onTogglePrivacyBlur={() => updateSettings({ privacyBlur: !settings.privacyBlur })}
                 onOpenTool={(tool) => setActiveTool(tool)}
@@ -2420,7 +2756,7 @@ function DashboardShell() {
                 onCloseMobile={() => setMobileSidebarOpen(false)}
               />
 
-              <div className="flex-1 min-w-0 bg-[#F5F7FA] dark:bg-slate-950 p-4 sm:p-6 overflow-y-auto widget-scroll">
+              <div className="flex-1 min-w-0 bg-[var(--edudesk-canvas)] dark:bg-slate-950 p-4 sm:p-6 overflow-y-auto widget-scroll">
                 {/* Workspace Subheader: Section Title + Date + Role Mode Switcher */}
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
                   <div className="flex items-center gap-3 min-w-0">
@@ -2470,17 +2806,25 @@ function DashboardShell() {
                       </button>
                     </div>
 
-                    {activeNavTab !== 'neis' && (
+                    {activeNavTab !== 'neis' && activeNavTab !== 'students' && (
                       <>
                         <button
                           type="button"
-                          onClick={() => setLayoutEditMode((v) => !v)}
+                          onClick={() => {
+                            setLayoutEditMode((prev) => {
+                              const next = !prev;
+                              if (next && activeNavTab === 'dashboard') {
+                                setCustomBoardView(true);
+                              }
+                              return next;
+                            });
+                          }}
                           title={
                             layoutEditMode
-                              ? `${currentTabTitle} 위젯 배치 편집 완료`
-                              : `${currentTabTitle} 메뉴 위젯 배치 편집`
+                              ? `${currentTabTitle} 배치 편집 완료`
+                              : `${currentTabTitle} 메뉴 배치 편집`
                           }
-                          aria-label={layoutEditMode ? '위젯 배치 편집 완료' : '위젯 배치 편집'}
+                          aria-label={layoutEditMode ? '배치 편집 완료' : '배치 편집'}
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
                             layoutEditMode
                               ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
@@ -2492,7 +2836,7 @@ function DashboardShell() {
                           ) : (
                             <Edit3 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                           )}
-                          <span>{layoutEditMode ? '배치 편집 완료' : '위젯 배치 편집'}</span>
+                          <span>{layoutEditMode ? '배치 편집 완료' : '배치 편집'}</span>
                         </button>
 
                         <button
@@ -2558,6 +2902,32 @@ function DashboardShell() {
                       </div>
                     </div>
                   </div>
+                ) : activeNavTab === 'students' ? (
+                  <StudentManagementHub
+                    schoolName={neisConfig.schoolName}
+                    grade={settings.grade}
+                    classNm={settings.classNm}
+                    students={students}
+                    studentNotes={studentNotes}
+                    lockEnabled={Boolean(settings.studentMenuLockEnabled)}
+                    isUnlocked={studentMenuUnlocked}
+                    onUnlock={() => {
+                      setStudentMenuUnlocked(true);
+                      setShortcutToast('학생 관리 메뉴 암호 잠금이 해제되었습니다.');
+                    }}
+                    onLock={() => {
+                      setStudentMenuUnlocked(false);
+                      setShortcutToast('학생 관리 메뉴를 다시 잠갔습니다.');
+                    }}
+                    onOpenSettings={() => setShowWindowControls(true)}
+                    onSaveRoster={handleSaveStudentRoster}
+                    onUpdateStudent={handleUpdateStudent}
+                    onDeleteStudent={handleDeleteStudent}
+                    onCycleAttendance={handleCycleAttendance}
+                    onAddStudentNote={handleAddStudentNote}
+                    onToggleNoteResolved={handleToggleNoteResolved}
+                    onDeleteNote={handleDeleteNote}
+                  />
                 ) : activeNavTab === 'neis' ? (
                   <NeisIntegrationHub
                     neisConfig={neisConfig}
@@ -2706,8 +3076,8 @@ function DashboardShell() {
                     clockPrefs={clockPrefs}
                     onUpdateClockPrefs={updateClockPrefs}
                     onToggleClockOnly={toggleClockOnlyMode}
-                    layoutColumns={homeroomLayout}
-                    columnCount={homeroomColCount}
+                    layoutColumns={activeHomeroomTabLayout}
+                    columnCount={activeHomeroomTabColCount}
                     layoutEditMode={layoutEditMode}
                     onChangeColumnCount={handleChangeHomeroomColCount}
                     onChangeLayoutColumns={handleChangeHomeroomTabLayoutColumns}
@@ -2774,8 +3144,8 @@ function DashboardShell() {
                     clockPrefs={clockPrefs}
                     onUpdateClockPrefs={updateClockPrefs}
                     onToggleClockOnly={toggleClockOnlyMode}
-                    layoutColumns={adminLayout}
-                    columnCount={adminColCount}
+                    layoutColumns={activeAdminTabLayout}
+                    columnCount={activeAdminTabColCount}
                     layoutEditMode={layoutEditMode}
                     onChangeColumnCount={handleChangeAdminColCount}
                     onChangeLayoutColumns={handleChangeAdminTabLayoutColumns}
