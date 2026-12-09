@@ -18,6 +18,11 @@ import {
 } from './DashboardLayoutBoard';
 import { QuickPortalsCard } from './QuickPortalsCard';
 import { SchoolBoardCard } from './SchoolBoardCard';
+import {
+  isStickyMemoWidgetId,
+  StickyMemoWidgetCard,
+  useStickyMemoPads,
+} from './StickyMemoWidgetCard';
 import { WeeklyMealCard } from './WeeklyMealCard';
 import type {
   AdminTask,
@@ -41,6 +46,7 @@ import type {
 const ADMIN_WIDGET_LABELS: Record<AdminWidgetId, string> = {
   adminKpi: '핵심 현황 요약 (4대 지표)',
   clock: '시계',
+  stickyMemo: '포스트잇 메모장',
   dailySchedule: '일과 운영표',
   board: '교직원 공유 게시판',
   adminSchedule: '통합 학교 일정 · 방문객',
@@ -387,33 +393,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return 'text-red-700 dark:text-red-400';
   };
 
+  const { pads: stickyPads } = useStickyMemoPads();
+
   const visibleMap: Record<AdminWidgetId, boolean> = useMemo(() => {
-    if (focusWidgetIds !== undefined) {
-      const set = new Set(focusWidgetIds);
-      return {
-        adminKpi: set.has('adminKpi'),
-        clock: set.has('clock'),
-        dailySchedule: set.has('dailySchedule'),
-        board: set.has('board'),
-        adminSchedule: set.has('adminSchedule'),
-        weeklyMeal: set.has('weeklyMeal'),
-        adminStaff: set.has('adminStaff'),
-        adminDocs: set.has('adminDocs'),
-        adminOps: set.has('adminOps'),
-      };
+    const base: Record<string, boolean> =
+      focusWidgetIds !== undefined
+        ? (() => {
+            const set = new Set(focusWidgetIds);
+            return {
+              adminKpi: set.has('adminKpi'),
+              clock: set.has('clock'),
+              stickyMemo: set.has('stickyMemo'),
+              dailySchedule: set.has('dailySchedule'),
+              board: set.has('board'),
+              adminSchedule: set.has('adminSchedule'),
+              weeklyMeal: set.has('weeklyMeal'),
+              adminStaff: set.has('adminStaff'),
+              adminDocs: set.has('adminDocs'),
+              adminOps: set.has('adminOps'),
+            };
+          })()
+        : {
+            adminKpi: visibleWidgets.adminKpi,
+            clock: visibleWidgets.clock,
+            stickyMemo: visibleWidgets.stickyMemo,
+            dailySchedule: visibleWidgets.dailySchedule,
+            board: visibleWidgets.board,
+            adminSchedule: visibleWidgets.adminSchedule,
+            weeklyMeal: visibleWidgets.weeklyMeal,
+            adminStaff: visibleWidgets.adminStaff,
+            adminDocs: visibleWidgets.adminDocs,
+            adminOps: visibleWidgets.adminOps,
+          };
+
+    for (const pad of stickyPads) {
+      base[pad.padId] = Boolean(base.stickyMemo);
     }
-    return {
-      adminKpi: visibleWidgets.adminKpi,
-      clock: visibleWidgets.clock,
-      dailySchedule: visibleWidgets.dailySchedule,
-      board: visibleWidgets.board,
-      adminSchedule: visibleWidgets.adminSchedule,
-      weeklyMeal: visibleWidgets.weeklyMeal,
-      adminStaff: visibleWidgets.adminStaff,
-      adminDocs: visibleWidgets.adminDocs,
-      adminOps: visibleWidgets.adminOps,
-    };
-  }, [visibleWidgets, focusWidgetIds]);
+    return base as Record<AdminWidgetId, boolean>;
+  }, [visibleWidgets, focusWidgetIds, stickyPads]);
+
+  const dynamicLabels = useMemo(() => {
+    const labels: Record<string, string> = { ...ADMIN_WIDGET_LABELS };
+    stickyPads.forEach((pad, idx) => {
+      labels[pad.padId] =
+        stickyPads.length > 1 ? `포스트잇 메모 #${idx + 1}` : '포스트잇 메모장';
+    });
+    return labels as Record<AdminWidgetId, string>;
+  }, [stickyPads]);
 
   const hasAnyVisible = Object.values(visibleMap).some(Boolean);
 
@@ -422,24 +448,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const normalizedCols = useMemo(() => {
     const laneCount = 1 + Math.max(1, columnCount);
     const result: AdminWidgetId[][] = Array.from({ length: laneCount }, () => []);
-    const seen = new Set<AdminWidgetId>();
+    const seen = new Set<string>();
+    const activePadIdSet = new Set(stickyPads.map((p) => p.padId));
+
     if (Array.isArray(layoutColumns)) {
       for (let i = 0; i < layoutColumns.length; i++) {
         const col = layoutColumns[i];
         if (!Array.isArray(col)) continue;
         const targetIdx = Math.min(i, laneCount - 1);
         for (const item of col) {
-          if (!seen.has(item)) {
-            seen.add(item);
+          if (isStickyMemoWidgetId(String(item)) && !activePadIdSet.has(String(item))) {
+            continue;
+          }
+          if (!seen.has(String(item))) {
+            seen.add(String(item));
             result[targetIdx].push(item);
           }
         }
       }
     }
-    const fallbackPool = focusWidgetIds ?? DEFAULT_ADMIN_LAYOUT.flat();
-    for (const item of fallbackPool) {
-      if (!seen.has(item)) {
-        seen.add(item);
+    const baseFallbackPool = focusWidgetIds ?? DEFAULT_ADMIN_LAYOUT.flat();
+    const expandedFallbackPool: AdminWidgetId[] = [];
+    for (const item of baseFallbackPool) {
+      if (item === 'stickyMemo') {
+        for (const pad of stickyPads) {
+          expandedFallbackPool.push(pad.padId as AdminWidgetId);
+        }
+      } else {
+        expandedFallbackPool.push(item);
+      }
+    }
+    for (const item of expandedFallbackPool) {
+      if (!seen.has(String(item))) {
+        seen.add(String(item));
         if (item === 'adminKpi' && (!Array.isArray(layoutColumns) || layoutColumns.length === 0)) {
           result[0].push(item);
         } else {
@@ -454,7 +495,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
     }
     return result;
-  }, [focusWidgetIds, layoutColumns, columnCount]);
+  }, [focusWidgetIds, layoutColumns, columnCount, stickyPads]);
 
   const lanes: DashboardLaneConfig[] = useMemo(() => {
     const bottomNamesByCount: Record<DashboardColumnCount, string[]> = {
@@ -534,6 +575,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             onToggleClockOnly={onToggleClockOnly}
           />
         );
+
+      case 'stickyMemo':
+        return <StickyMemoWidgetCard padId="stickyMemo" />;
 
       case 'board':
         return (
@@ -1562,6 +1606,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               />
             </section>
         );
+
+      default:
+        if (isStickyMemoWidgetId(String(widgetId))) {
+          return <StickyMemoWidgetCard padId={String(widgetId)} />;
+        }
+        return null;
     }
   };
 
@@ -1572,7 +1622,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         defaultColumns={normalizedCols}
         lanes={lanes}
         visibleMap={visibleMap}
-        labels={ADMIN_WIDGET_LABELS}
+        labels={dynamicLabels}
         editMode={layoutEditMode}
         columnCount={effectiveBottomCount}
         onChangeColumnCount={onChangeColumnCount}

@@ -252,9 +252,38 @@ export interface ClockPreferences {
   use24Hour: boolean;
 }
 
+export type StickyNotePaperColor =
+  | 'canary'
+  | 'neon-pink'
+  | 'electric-blue'
+  | 'lime-green'
+  | 'sunburst-orange'
+  | 'ultra-lavender'
+  | 'aqua-mint'
+  | 'kraft-brown';
+
+export type StickyNoteInkColor =
+  | 'charcoal'
+  | 'navy'
+  | 'crimson'
+  | 'forest'
+  | 'purple'
+  | 'espresso';
+
+export interface StickyMemoItem {
+  id: string;
+  title: string;
+  content: string;
+  paperColor: StickyNotePaperColor;
+  inkColor: StickyNoteInkColor;
+  pinned?: boolean;
+  updatedAt: string;
+}
+
 export interface DashboardVisibility {
   statusBar: boolean;
   clock: boolean;
+  stickyMemo: boolean;
   // Homeroom cards
   timetable: boolean;
   dailySchedule: boolean;
@@ -276,6 +305,7 @@ export interface DashboardVisibility {
 
 export type HomeroomWidgetId =
   | 'clock'
+  | 'stickyMemo'
   | 'timetable'
   | 'dailySchedule'
   | 'miniTools'
@@ -290,6 +320,7 @@ export type HomeroomWidgetId =
 export type AdminWidgetId =
   | 'adminKpi'
   | 'clock'
+  | 'stickyMemo'
   | 'dailySchedule'
   | 'board'
   | 'weeklyMeal'

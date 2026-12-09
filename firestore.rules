@@ -92,12 +92,13 @@ service cloud.firestore {
           'adminKpi', 'adminSchedule', 'adminStaff', 'adminDocs', 'adminOps'
         ])
         && vw.keys().hasOnly([
-          'statusBar', 'clock', 'timetable', 'dailySchedule', 'miniTools', 'schedule', 'board', 'meal', 'weeklyMeal',
+          'statusBar', 'clock', 'stickyMemo', 'timetable', 'dailySchedule', 'miniTools', 'schedule', 'board', 'meal', 'weeklyMeal',
           'attendanceNotes', 'tasks', 'portals',
           'adminKpi', 'adminSchedule', 'adminStaff', 'adminDocs', 'adminOps'
         ])
         && vw.statusBar is bool
         && (!('clock' in vw) || vw.clock is bool)
+        && (!('stickyMemo' in vw) || vw.stickyMemo is bool)
         && vw.timetable is bool
         && (!('dailySchedule' in vw) || vw.dailySchedule is bool)
         && vw.miniTools is bool
@@ -218,13 +219,19 @@ service cloud.firestore {
           'ownerId', 'number', 'name', 'attendance', 'allergies', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'number', 'name', 'attendance', 'allergies', 'createdAt', 'updatedAt'
+          'ownerId', 'number', 'name', 'gender', 'birthDate', 'studentPhone', 'parentPhone', 'memo',
+          'attendance', 'allergies', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
         && data.number is int && data.number >= 1 && data.number <= 99
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
+        && (!('gender' in data) || data.gender in ['남', '여'])
+        && isValidOptionalString(data, 'birthDate', 20)
+        && isValidOptionalString(data, 'studentPhone', 30)
+        && isValidOptionalString(data, 'parentPhone', 30)
+        && isValidOptionalString(data, 'memo', 120)
         && data.attendance in ['출석', '결석', '지각', '조퇴']
         && data.allergies is list && data.allergies.size() <= 19
         && (data.allergies.size() == 0 || (data.allergies[0] is int && data.allergies[0] >= 1 && data.allergies[0] <= 19))
@@ -493,7 +500,10 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['attendance', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'attendance', 'allergies', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'gender', 'birthDate', 'studentPhone', 'parentPhone', 'memo',
+              'attendance', 'allergies', 'updatedAt'
+            ])
           )
           && parentUserExists(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(studentId) && parentUserExists(userId);

@@ -49,6 +49,7 @@ function sanitizeVisibleWidgets(vw?: Partial<DashboardVisibility>): DashboardVis
   return {
     statusBar: Boolean(vw?.statusBar ?? DEFAULT_DASHBOARD_VISIBILITY.statusBar),
     clock: Boolean(vw?.clock ?? DEFAULT_DASHBOARD_VISIBILITY.clock),
+    stickyMemo: Boolean(vw?.stickyMemo ?? DEFAULT_DASHBOARD_VISIBILITY.stickyMemo),
     timetable: Boolean(vw?.timetable ?? DEFAULT_DASHBOARD_VISIBILITY.timetable),
     dailySchedule: Boolean(vw?.dailySchedule ?? DEFAULT_DASHBOARD_VISIBILITY.dailySchedule),
     miniTools: Boolean(vw?.miniTools ?? DEFAULT_DASHBOARD_VISIBILITY.miniTools),
@@ -298,7 +299,10 @@ export async function saveTeacherConfigToCloud(
     alwaysOnTop: Boolean(settings.alwaysOnTop),
     opacity: clampedOpacity,
     vibrancyBlur: Boolean(settings.vibrancyBlur),
-    themeMode: settings.themeMode,
+    themeMode:
+      settings.themeMode === 'dark' || settings.themeMode === 'system'
+        ? settings.themeMode
+        : 'light',
     shortcut: clamp(settings.shortcut, 30) || 'Alt + Space',
     privacyBlurDefault: Boolean(settings.privacyBlurDefault),
     regionId: clamp(settings.regionId, 30) || 'changwon',

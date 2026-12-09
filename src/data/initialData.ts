@@ -226,6 +226,7 @@ const autoTerm = getAutoAcademicYearAndSemester();
 export const DEFAULT_DASHBOARD_VISIBILITY: DashboardVisibility = {
   statusBar: true,
   clock: true,
+  stickyMemo: true,
   timetable: true,
   dailySchedule: true,
   miniTools: true,
@@ -250,6 +251,7 @@ export const DEFAULT_HOMEROOM_TAB_WIDGETS: Record<string, HomeroomWidgetId[]> = 
     'tasks',
     'timetable',
     'meal',
+    'stickyMemo',
     'board',
     'portals',
     'clock',
@@ -259,7 +261,7 @@ export const DEFAULT_HOMEROOM_TAB_WIDGETS: Record<string, HomeroomWidgetId[]> = 
   ],
   calendar: ['schedule', 'dailySchedule', 'clock'],
   attendance: ['attendanceNotes', 'miniTools'],
-  tasks: ['tasks', 'board'],
+  tasks: ['tasks', 'stickyMemo', 'board'],
   timetable: ['timetable', 'dailySchedule', 'miniTools', 'clock'],
   meals: ['meal', 'weeklyMeal'],
 };
@@ -270,6 +272,7 @@ export const DEFAULT_ADMIN_TAB_WIDGETS: Record<string, AdminWidgetId[]> = {
     'adminSchedule',
     'adminStaff',
     'adminDocs',
+    'stickyMemo',
     'dailySchedule',
     'weeklyMeal',
     'board',
@@ -278,7 +281,7 @@ export const DEFAULT_ADMIN_TAB_WIDGETS: Record<string, AdminWidgetId[]> = {
   ],
   calendar: ['adminSchedule', 'dailySchedule', 'clock'],
   attendance: ['adminStaff', 'adminSchedule'],
-  tasks: ['adminDocs', 'board', 'adminOps'],
+  tasks: ['adminDocs', 'stickyMemo', 'board', 'adminOps'],
   timetable: ['dailySchedule', 'clock'],
   meals: ['weeklyMeal'],
 };
@@ -357,14 +360,14 @@ export const DEFAULT_DAILY_SCHEDULE_NOTES: string[] = [
 ];
 
 export const DEFAULT_HOMEROOM_LAYOUT: HomeroomWidgetId[][] = [
-  ['clock', 'timetable', 'dailySchedule', 'miniTools'],
+  ['clock', 'stickyMemo', 'timetable', 'dailySchedule', 'miniTools'],
   ['schedule', 'board', 'meal', 'weeklyMeal'],
   ['attendanceNotes', 'tasks', 'portals'],
 ];
 
 export const DEFAULT_ADMIN_LAYOUT: AdminWidgetId[][] = [
   ['adminKpi'],
-  ['clock', 'dailySchedule', 'board'],
+  ['clock', 'stickyMemo', 'dailySchedule', 'board'],
   ['adminSchedule', 'weeklyMeal'],
   ['adminStaff', 'adminDocs', 'adminOps'],
 ];

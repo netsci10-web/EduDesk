@@ -42,6 +42,11 @@ import {
 } from './DashboardLayoutBoard';
 import { QuickPortalsCard } from './QuickPortalsCard';
 import { SchoolBoardCard } from './SchoolBoardCard';
+import {
+  isStickyMemoWidgetId,
+  StickyMemoWidgetCard,
+  useStickyMemoPads,
+} from './StickyMemoWidgetCard';
 import { WeeklyMealCard } from './WeeklyMealCard';
 import type {
   AdminTask,
@@ -67,6 +72,7 @@ import type {
 
 const HOMEROOM_WIDGET_LABELS: Record<HomeroomWidgetId, string> = {
   clock: '시계',
+  stickyMemo: '포스트잇 메모장',
   timetable: '주간 시간표',
   dailySchedule: '일과 운영표',
   miniTools: '수업 보조 미니 도구',
@@ -493,37 +499,57 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
     setNewTaskTitle('');
   };
 
+  const { pads: stickyPads } = useStickyMemoPads();
+
   const visibleMap: Record<HomeroomWidgetId, boolean> = useMemo(() => {
-    if (focusWidgetIds !== undefined) {
-      const set = new Set(focusWidgetIds);
-      return {
-        clock: set.has('clock'),
-        timetable: set.has('timetable'),
-        dailySchedule: set.has('dailySchedule'),
-        miniTools: set.has('miniTools'),
-        schedule: set.has('schedule'),
-        board: set.has('board'),
-        meal: set.has('meal'),
-        weeklyMeal: set.has('weeklyMeal'),
-        attendanceNotes: set.has('attendanceNotes'),
-        tasks: set.has('tasks'),
-        portals: set.has('portals'),
-      };
+    const base: Record<string, boolean> =
+      focusWidgetIds !== undefined
+        ? (() => {
+            const set = new Set(focusWidgetIds);
+            return {
+              clock: set.has('clock'),
+              stickyMemo: set.has('stickyMemo'),
+              timetable: set.has('timetable'),
+              dailySchedule: set.has('dailySchedule'),
+              miniTools: set.has('miniTools'),
+              schedule: set.has('schedule'),
+              board: set.has('board'),
+              meal: set.has('meal'),
+              weeklyMeal: set.has('weeklyMeal'),
+              attendanceNotes: set.has('attendanceNotes'),
+              tasks: set.has('tasks'),
+              portals: set.has('portals'),
+            };
+          })()
+        : {
+            clock: visibleWidgets.clock,
+            stickyMemo: visibleWidgets.stickyMemo,
+            timetable: visibleWidgets.timetable,
+            dailySchedule: visibleWidgets.dailySchedule,
+            miniTools: visibleWidgets.miniTools,
+            schedule: visibleWidgets.schedule,
+            board: visibleWidgets.board,
+            meal: visibleWidgets.meal,
+            weeklyMeal: visibleWidgets.weeklyMeal,
+            attendanceNotes: visibleWidgets.attendanceNotes,
+            tasks: visibleWidgets.tasks,
+            portals: visibleWidgets.portals,
+          };
+
+    for (const pad of stickyPads) {
+      base[pad.padId] = Boolean(base.stickyMemo);
     }
-    return {
-      clock: visibleWidgets.clock,
-      timetable: visibleWidgets.timetable,
-      dailySchedule: visibleWidgets.dailySchedule,
-      miniTools: visibleWidgets.miniTools,
-      schedule: visibleWidgets.schedule,
-      board: visibleWidgets.board,
-      meal: visibleWidgets.meal,
-      weeklyMeal: visibleWidgets.weeklyMeal,
-      attendanceNotes: visibleWidgets.attendanceNotes,
-      tasks: visibleWidgets.tasks,
-      portals: visibleWidgets.portals,
-    };
-  }, [visibleWidgets, focusWidgetIds]);
+    return base as Record<HomeroomWidgetId, boolean>;
+  }, [visibleWidgets, focusWidgetIds, stickyPads]);
+
+  const dynamicLabels = useMemo(() => {
+    const labels: Record<string, string> = { ...HOMEROOM_WIDGET_LABELS };
+    stickyPads.forEach((pad, idx) => {
+      labels[pad.padId] =
+        stickyPads.length > 1 ? `포스트잇 메모 #${idx + 1}` : '포스트잇 메모장';
+    });
+    return labels as Record<HomeroomWidgetId, string>;
+  }, [stickyPads]);
 
   const hasAnyVisible = Object.values(visibleMap).some(Boolean);
 
@@ -532,24 +558,39 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
   const normalizedCols = useMemo(() => {
     const laneCount = Math.max(1, columnCount);
     const result: HomeroomWidgetId[][] = Array.from({ length: laneCount }, () => []);
-    const seen = new Set<HomeroomWidgetId>();
+    const seen = new Set<string>();
+    const activePadIdSet = new Set(stickyPads.map((p) => p.padId));
+
     if (Array.isArray(layoutColumns)) {
       for (let i = 0; i < layoutColumns.length; i++) {
         const col = layoutColumns[i];
         if (!Array.isArray(col)) continue;
         const targetIdx = Math.min(i, laneCount - 1);
         for (const item of col) {
-          if (!seen.has(item)) {
-            seen.add(item);
+          if (isStickyMemoWidgetId(String(item)) && !activePadIdSet.has(String(item))) {
+            continue;
+          }
+          if (!seen.has(String(item))) {
+            seen.add(String(item));
             result[targetIdx].push(item);
           }
         }
       }
     }
-    const fallbackPool = focusWidgetIds ?? DEFAULT_HOMEROOM_LAYOUT.flat();
-    for (const item of fallbackPool) {
-      if (!seen.has(item)) {
-        seen.add(item);
+    const baseFallbackPool = focusWidgetIds ?? DEFAULT_HOMEROOM_LAYOUT.flat();
+    const expandedFallbackPool: HomeroomWidgetId[] = [];
+    for (const item of baseFallbackPool) {
+      if (item === 'stickyMemo') {
+        for (const pad of stickyPads) {
+          expandedFallbackPool.push(pad.padId as HomeroomWidgetId);
+        }
+      } else {
+        expandedFallbackPool.push(item);
+      }
+    }
+    for (const item of expandedFallbackPool) {
+      if (!seen.has(String(item))) {
+        seen.add(String(item));
         let shortestIdx = 0;
         for (let i = 1; i < laneCount; i++) {
           if (result[i].length < result[shortestIdx].length) {
@@ -560,7 +601,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
       }
     }
     return result;
-  }, [focusWidgetIds, layoutColumns, columnCount]);
+  }, [focusWidgetIds, layoutColumns, columnCount, stickyPads]);
 
   const lanes: DashboardLaneConfig[] = useMemo(() => {
     const laneNamesByCount: Record<DashboardColumnCount, string[]> = {
@@ -676,6 +717,9 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
             onToggleClockOnly={onToggleClockOnly}
           />
         );
+
+      case 'stickyMemo':
+        return <StickyMemoWidgetCard padId="stickyMemo" />;
 
       case 'timetable':
         return (
@@ -1911,6 +1955,12 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
             onResetPortals={onResetPortals}
           />
         );
+
+      default:
+        if (isStickyMemoWidgetId(String(widgetId))) {
+          return <StickyMemoWidgetCard padId={String(widgetId)} />;
+        }
+        return null;
     }
   };
 
@@ -1920,7 +1970,7 @@ export const HomeroomDashboard: React.FC<HomeroomDashboardProps> = ({
       defaultColumns={normalizedCols}
       lanes={lanes}
       visibleMap={visibleMap}
-      labels={HOMEROOM_WIDGET_LABELS}
+      labels={dynamicLabels}
       editMode={layoutEditMode}
       columnCount={effectiveColCount}
       onChangeColumnCount={onChangeColumnCount}

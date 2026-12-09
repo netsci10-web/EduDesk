@@ -28,6 +28,11 @@ import {
 import { ClockCard } from './ClockCard';
 import type { EduDeskNavTab } from './EduDeskSidebar';
 import { PortalIcon } from './QuickPortalsCard';
+import {
+  isStickyMemoWidgetId,
+  StickyMemoWidgetCard,
+  useStickyMemoPads,
+} from './StickyMemoWidgetCard';
 import type {
   AdminTask,
   CalendarEvent,
@@ -156,6 +161,7 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
   const [selectedWeekday, setSelectedWeekday] = useState<WeekdayIndex>(todayWeekday);
   const [newTodoTitle, setNewTodoTitle] = useState('');
   const [showQuickTodoInput, setShowQuickTodoInput] = useState(false);
+  const { pads: stickyPads } = useStickyMemoPads();
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -339,6 +345,7 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
       board: 'board',
       portals: 'portals',
       clock: 'clock',
+      stickyMemo: 'stickyMemo',
       dailySchedule: 'dailySchedule',
       miniTools: 'miniTools',
       weeklyMeal: 'weeklyMeal',
@@ -376,13 +383,17 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
         cards.push({ key: 'adminKpi', span: 12 });
       } else if (id === 'board' || id === 'portals' || id === 'adminOps') {
         cards.push({ key: id, span: 6 });
+      } else if (id === 'stickyMemo') {
+        for (const pad of stickyPads) {
+          cards.push({ key: pad.padId, span: 4 });
+        }
       } else {
         cards.push({ key: id, span: 4 });
       }
     }
 
     return cards;
-  }, [dashboardWidgetIds, role, visibleWidgets]);
+  }, [dashboardWidgetIds, role, stickyPads, visibleWidgets]);
 
   if (activeCardEntries.length === 0) {
     return (
@@ -912,6 +923,9 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
           />
         );
 
+      case 'stickyMemo':
+        return <StickyMemoWidgetCard padId="stickyMemo" compact />;
+
       case 'dailySchedule': {
         const slots = dailySchedule.filter((s) => s.kind === 'slot').slice(0, 4);
         return (
@@ -1124,6 +1138,9 @@ export const EduDeskOverview: React.FC<EduDeskOverviewProps> = ({
         );
 
       default:
+        if (isStickyMemoWidgetId(cardKey)) {
+          return <StickyMemoWidgetCard padId={cardKey} compact />;
+        }
         return null;
     }
   };

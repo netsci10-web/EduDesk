@@ -716,13 +716,41 @@ function DashboardShell() {
 
   // Apply privacyBlurDefault and ensure new settings keys exist for persisted localStorage
   useEffect(() => {
-    setSettings((prev) => ({
-      ...DEFAULT_SETTINGS,
-      ...prev,
-      privacyBlur: prev.privacyBlurDefault ?? true,
-      neisSynced: prev.neisSynced ?? false,
-      visibleWidgets: { ...DEFAULT_DASHBOARD_VISIBILITY, ...prev.visibleWidgets },
-    }));
+    setSettings((prev) => {
+      const isFirstStickyMemoMigration = prev.visibleWidgets?.stickyMemo === undefined;
+      const prevTabCfg = prev.tabWidgetConfig ?? DEFAULT_TAB_WIDGET_CONFIG;
+      const nextHomeroomDashboard = prevTabCfg.homeroom?.dashboard
+        ? isFirstStickyMemoMigration && !prevTabCfg.homeroom.dashboard.includes('stickyMemo')
+          ? [...prevTabCfg.homeroom.dashboard, 'stickyMemo' as HomeroomWidgetId]
+          : prevTabCfg.homeroom.dashboard
+        : DEFAULT_HOMEROOM_TAB_WIDGETS.dashboard;
+      const nextAdminDashboard = prevTabCfg.admin?.dashboard
+        ? isFirstStickyMemoMigration && !prevTabCfg.admin.dashboard.includes('stickyMemo')
+          ? [...prevTabCfg.admin.dashboard, 'stickyMemo' as AdminWidgetId]
+          : prevTabCfg.admin.dashboard
+        : DEFAULT_ADMIN_TAB_WIDGETS.dashboard;
+
+      return {
+        ...DEFAULT_SETTINGS,
+        ...prev,
+        privacyBlur: prev.privacyBlurDefault ?? true,
+        neisSynced: prev.neisSynced ?? false,
+        visibleWidgets: { ...DEFAULT_DASHBOARD_VISIBILITY, ...prev.visibleWidgets },
+        tabWidgetConfig: {
+          ...prevTabCfg,
+          homeroom: {
+            ...DEFAULT_HOMEROOM_TAB_WIDGETS,
+            ...prevTabCfg.homeroom,
+            dashboard: nextHomeroomDashboard,
+          },
+          admin: {
+            ...DEFAULT_ADMIN_TAB_WIDGETS,
+            ...prevTabCfg.admin,
+            dashboard: nextAdminDashboard,
+          },
+        },
+      };
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

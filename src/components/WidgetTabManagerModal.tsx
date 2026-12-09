@@ -93,6 +93,13 @@ export const HOMEROOM_WIDGET_CATALOG: CatalogWidgetItem[] = [
     category: '행정·일정',
   },
   {
+    id: 'stickyMemo',
+    visibilityKey: 'stickyMemo',
+    label: '포스트잇 메모장 (색상·글씨색 변경)',
+    desc: '시중 판매 포스트잇 8종 메모지 색상과 6종 펜 글씨 색상을 바꿀 수 있는 메모 위젯',
+    category: '생활·공통',
+  },
+  {
     id: 'clock',
     visibilityKey: 'clock',
     label: '시계 (아날로그 · 디지털)',
@@ -158,6 +165,13 @@ export const ADMIN_WIDGET_CATALOG: CatalogWidgetItem[] = [
     label: '공문 및 행정 마감 트래커',
     desc: '부서별 공문 취합률 및 접수·검토·결재 상태 관리',
     category: '행정·일정',
+  },
+  {
+    id: 'stickyMemo',
+    visibilityKey: 'stickyMemo',
+    label: '포스트잇 메모장 (색상·글씨색 변경)',
+    desc: '시중 판매 포스트잇 8종 메모지 색상과 6종 펜 글씨 색상을 바꿀 수 있는 메모 위젯',
+    category: '생활·공통',
   },
   {
     id: 'dailySchedule',
